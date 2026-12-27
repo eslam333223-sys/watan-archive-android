@@ -21,7 +21,7 @@ jobs:
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
+          flutter-version: '3.24.5'
           cache: true
 
       - name: Create Android & Project Scaffold
@@ -50,19 +50,6 @@ jobs:
 
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(txt)
-
-          for gradle in ["android/app/build.gradle", "android/app/build.gradle.kts"]:
-              if os.path.exists(gradle):
-                  with open(gradle, "r", encoding="utf-8") as f:
-                      gtxt = f.read()
-                  gtxt = re.sub(r'compileSdk\s*=.*', 'compileSdk = 36', gtxt)
-                  gtxt = re.sub(r'compileSdkVersion\s+.*', 'compileSdkVersion 36', gtxt)
-                  gtxt = re.sub(r'minSdk\s*=.*', 'minSdk = 23', gtxt)
-                  gtxt = re.sub(r'minSdkVersion\s+.*', 'minSdkVersion 23', gtxt)
-                  gtxt = re.sub(r'targetSdk\s*=.*', 'targetSdk = 35', gtxt)
-                  gtxt = re.sub(r'targetSdkVersion\s+.*', 'targetSdkVersion 35', gtxt)
-                  with open(gradle, "w", encoding="utf-8") as f:
-                      f.write(gtxt)
 
           kt_files = glob.glob("android/app/src/main/kotlin/**/MainActivity.kt", recursive=True)
           for kt in kt_files:
@@ -113,10 +100,7 @@ jobs:
         run: flutter pub get
 
       - name: Build Release APK
-        run: |
-          flutter build apk --release --config-only
-          cd android
-          ./gradlew assembleRelease -x lintVitalRelease -x lintVitalAnalyzeRelease -x lintVitalReportRelease
+        run: flutter build apk --release
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
