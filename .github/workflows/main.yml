@@ -61,7 +61,8 @@ jobs:
                   gtxt = re.sub(r'minSdkVersion\s+.*', 'minSdkVersion 23', gtxt)
                   gtxt = re.sub(r'targetSdk\s*=.*', 'targetSdk = 35', gtxt)
                   gtxt = re.sub(r'targetSdkVersion\s+.*', 'targetSdkVersion 35', gtxt)
-                  gtxt += '\ntasks.matching { it.name.contains("AarMetadata") || it.name.contains("Lint") }.configureEach { enabled = false }\n'
+                  gtxt += '\ntasks.matching { it.name.lowercase().contains("aarmetadata") || it.name.lowercase().contains("lint") }.configureEach { enabled = false }\n'
+
                   with open(gradle, "w", encoding="utf-8") as f:
                       f.write(gtxt)
 
