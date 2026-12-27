@@ -567,6 +567,89 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
       ),
     );
   }
+  Future<void> _openSecuritySettingsDialog() async {
+    final newPassCtrl = TextEditingController();
+    final List<int> newPattern = [];
+    bool bioEnabled = (widget.currentUser['biometric_enabled'] as int? ?? 0) == 1;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          title: const Text('إعدادات الأمان والدخول', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 16)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: newPassCtrl,
+                  obscureText: true,
+                  decoration: const InputDecoration(labelText: 'تغيير كلمة المرور (اتركه فارغاً للإبقاء)'),
+                ),
+                const SizedBox(height: 10),
+                SwitchListTile(
+                  value: bioEnabled,
+                  title: const Text('تفعيل الدخول ببصمة الإصبع / الوجه', style: TextStyle(fontSize: 13)),
+                  onChanged: (v) => setSt(() => bioEnabled = v),
+                ),
+                const Divider(),
+                const Text('تعيين / تحديث قفل النمط (اضغط 4 نقاط فأكثر):', style: TextStyle(fontSize: 12, color: Colors.amber)),
+                const SizedBox(height: 6),
+                SizedBox(
+                  width: 180,
+                  height: 180,
+                  child: GridView.builder(
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: 9,
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 10, mainAxisSpacing: 10),
+                    itemBuilder: (_, i) {
+                      final n = i + 1;
+                      final idx = newPattern.indexOf(n);
+                      return GestureDetector(
+                        onTap: () {
+                          if (idx == -1) setSt(() => newPattern.add(n));
+                        },
+                        child: Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: idx != -1 ? const Color(0xFF22C55E) : const Color(0xFF0F172A),
+                            border: Border.all(color: const Color(0xFF38BDF8)),
+                          ),
+                          child: Center(child: Text(idx != -1 ? '${idx + 1}' : '•')),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            ElevatedButton(
+              onPressed: () async {
+                final updates = <String, dynamic>{'biometric_enabled': bioEnabled ? 1 : 0};
+                if (newPassCtrl.text.isNotEmpty) {
+                  updates['password_hash'] = sha256Text(newPassCtrl.text);
+                }
+                if (newPattern.length >= 4) {
+                  updates['pattern_hash'] = sha256Text(newPattern.join('-'));
+                }
+                await ArchiveDbService.instance.db!.update('users', updates, where: 'username = ?', whereArgs: [username]);
+                widget.currentUser.addAll(updates);
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Color(0xFF16A34A), content: Text('تم تحديث إعدادات الحماية بنجاح!')));
+                }
+              },
+              child: const Text('حفظ التغييرات'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
   Future<void> _handleBackupAction({required bool isExport}) async {
     try {
