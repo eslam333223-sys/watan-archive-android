@@ -27,6 +27,7 @@ jobs:
       - name: Create Android & Project Scaffold
         run: |
           flutter create --platforms=android --org com.watan.archive --project-name watan_archive .
+          echo "flutter.minSdkVersion=23" >> android/local.properties
           python3 - << 'EOF'
           import os, re, glob
 
@@ -65,8 +66,8 @@ jobs:
                   with open(gradle, "r", encoding="utf-8") as f:
                       gtxt = f.read()
                   gtxt = gtxt.replace("flutter.minSdkVersion", "23")
-                  gtxt = re.sub(r'minSdkVersion\s*=?\s*\d+', 'minSdkVersion = 23', gtxt)
-                  gtxt = re.sub(r'minSdk\s*=?\s*\d+', 'minSdk = 23', gtxt)
+                  gtxt = gtxt.replace("minSdk = flutter.minSdkVersion", "minSdk = 23")
+                  gtxt = gtxt.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
                   with open(gradle, "w", encoding="utf-8") as f:
                       f.write(gtxt)
           EOF
