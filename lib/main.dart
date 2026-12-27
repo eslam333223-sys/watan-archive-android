@@ -150,19 +150,6 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
     }
   }
 
-    try {
-      final didAuth = await _localAuth.authenticate(
-        localizedReason: 'المصادقة ببصمة الإصبع أو الوجه للدخول إلى وطن للأرشيف الإلكتروني',
-        options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true),
-      );
-      if (didAuth) {
-        await _proceedToHome(userMap);
-      }
-    } catch (_) {
-      setState(() => _errMsg = 'تعذر التحقق من البصمة على هذا الجهاز.');
-    }
-  }
-
   Future<void> _proceedToHome(Map<String, dynamic> userMap) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('last_logged_user', userMap['username'].toString());
