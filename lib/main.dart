@@ -3,7 +3,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart' hide TextDirection;
-import 'package:local_auth/local_auth.dart';
+import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
@@ -50,7 +50,6 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
   final List<int> _patternNodes = [];
   bool _showPatternPad = false;
   String _errMsg = '';
-  final LocalAuthentication _localAuth = LocalAuthentication();
 
   @override
   void initState() {
@@ -139,6 +138,17 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
       setState(() => _errMsg = 'الدخول بالبصمة غير مفعّل لهذا الحساب! فعّله من إعدادات الحساب بعد الدخول.');
       return;
     }
+
+    try {
+      const channel = MethodChannel('com.watan.archive/security');
+      final bool? didAuth = await channel.invokeMethod<bool>('authenticateBiometric');
+      if (didAuth == true) {
+        await _proceedToHome(userMap);
+      }
+    } catch (_) {
+      setState(() => _errMsg = 'تعذر التحقق من البصمة على هذا الجهاز.');
+    }
+  }
 
     try {
       final didAuth = await _localAuth.authenticate(
