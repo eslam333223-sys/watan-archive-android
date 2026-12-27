@@ -56,6 +56,9 @@ jobs:
                   with open(gradle, "r", encoding="utf-8") as f:
                       gtxt = f.read()
                   gtxt = gtxt.replace("flutter.minSdkVersion", "23")
+                  gtxt = gtxt.replace("flutter.compileSdkVersion", "35")
+                  gtxt = gtxt.replace("flutter.targetSdkVersion", "35")
+
                   with open(gradle, "w", encoding="utf-8") as f:
                       f.write(gtxt)
 
