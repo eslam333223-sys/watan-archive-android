@@ -59,6 +59,16 @@ jobs:
               ktxt = ktxt.replace("FlutterActivity()", "FlutterFragmentActivity()")
               with open(kt, "w", encoding="utf-8") as f:
                   f.write(ktxt)
+
+          for gradle in ["android/app/build.gradle", "android/app/build.gradle.kts"]:
+              if os.path.exists(gradle):
+                  with open(gradle, "r", encoding="utf-8") as f:
+                      gtxt = f.read()
+                  gtxt = gtxt.replace("flutter.minSdkVersion", "23")
+                  gtxt = re.sub(r'minSdkVersion\s*=?\s*\d+', 'minSdkVersion = 23', gtxt)
+                  gtxt = re.sub(r'minSdk\s*=?\s*\d+', 'minSdk = 23', gtxt)
+                  with open(gradle, "w", encoding="utf-8") as f:
+                      f.write(gtxt)
           EOF
 
       - name: Get dependencies
