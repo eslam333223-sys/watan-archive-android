@@ -51,55 +51,45 @@ jobs:
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(txt)
 
-          kt_files = glob.glob("android/app/src/main/kotlin/**/MainActivity.kt", recursive=True)
-          for kt in kt_files:
+          kt_lines = [
+              "import android.hardware.biometrics.BiometricPrompt",
+              "import android.os.Build",
+              "import android.os.CancellationSignal",
+              "import io.flutter.embedding.android.FlutterActivity",
+              "import io.flutter.embedding.engine.FlutterEngine",
+              "import io.flutter.plugin.common.MethodChannel",
+              "",
+              "class MainActivity: FlutterActivity() {",
+              "    private val CHANNEL = \"com.watan.archive/security\"",
+              "    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {",
+              "        super.configureFlutterEngine(flutterEngine)",
+              "        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->",
+              "            if (call.method == \"authenticateBiometric\") {",
+              "                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {",
+              "                    val prompt = BiometricPrompt.Builder(this)",
+              "                        .setTitle(\"وطن للأرشيف الإلكتروني\")",
+              "                        .setSubtitle(\"التحقق ببصمة الإصبع أو الوجه\")",
+              "                        .setNegativeButton(\"إلغاء\", mainExecutor) { _, _ -> result.success(false) }",
+              "                        .build()",
+              "                    prompt.authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {",
+              "                        override fun onAuthenticationSucceeded(res: BiometricPrompt.AuthenticationResult?) { result.success(true) }",
+              "                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { result.success(false) }",
+              "                    })",
+              "                } else { result.success(false) }",
+              "            } else { result.notImplemented() }",
+              "        }",
+              "    }",
+              "}"
+          ]
+
+          for kt in glob.glob("android/app/src/main/kotlin/**/MainActivity.kt", recursive=True):
               with open(kt, "r", encoding="utf-8") as f:
                   first_line = f.readline().strip()
               pkg_line = first_line if first_line.startswith("package ") else "package com.watan.archive.watan_archive"
-              code = pkg_line + """
-
-import android.hardware.biometrics.BiometricPrompt
-import android.os.Build
-import android.os.CancellationSignal
-import io.flutter.embedding.android.FlutterActivity
-import io.flutter.embedding.engine.FlutterEngine
-import io.flutter.plugin.common.MethodChannel
-
-class MainActivity: FlutterActivity() {
-    private val CHANNEL = "com.watan.archive/security"
-
-    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
-        super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
-            if (call.method == "authenticateBiometric") {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val prompt = BiometricPrompt.Builder(this)
-                        .setTitle("وطن للأرشيف الإلكتروني")
-                        .setSubtitle("التحقق ببصمة الإصبع أو الوجه")
-                        .setNegativeButton("إلغاء", mainExecutor) { _, _ -> result.success(false) }
-                        .build()
-                    prompt.authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-                        override fun onAuthenticationSucceeded(res: BiometricPrompt.AuthenticationResult?) {
-                            result.success(true)
-                        }
-                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
-                            result.success(false)
-                        }
-                    })
-                } else {
-                    result.success(false)
-                }
-            } else {
-                result.notImplemented()
-            }
-        }
-    }
-}
-"""
               with open(kt, "w", encoding="utf-8") as f:
-                  f.write(code)
-                  
+                  f.write(pkg_line + "\n\n" + "\n".join(kt_lines) + "\n")
           EOF
+
       - name: Get dependencies
         run: flutter pub get
 
