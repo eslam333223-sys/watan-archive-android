@@ -402,11 +402,11 @@ class ArchiveDbService {
             final map = Map<String, dynamic>.from(s)..remove('id');
             await txn.insert('signals', map);
           }
-          for (final sp in (payload['signal_persons'] as List)) {
+          for (final sp in (payload!['signal_persons'] as List)) {
             final map = Map<String, dynamic>.from(sp)..remove('id');
             await txn.insert('signal_persons', map);
           }
-          for (final at in (payload['attachments'] as List)) {
+          for (final at in (payload!['attachments'] as List)) {
             final map = Map<String, dynamic>.from(at)..remove('id');
             await txn.insert('attachments', map);
           }
