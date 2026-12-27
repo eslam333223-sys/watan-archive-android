@@ -435,102 +435,135 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
     });
   }
 
-  Future<void> _linkCivilDbFile() async {
-    final res = await FilePicker.platform.pickFiles(type: FileType.any);
-    if (res == null || res.files.single.path == null) return;
-    final path = res.files.single.path!;
-    final ok = await ArchiveDbService.instance.connectCivilRegistry(path);
-    if (!mounted) return;
-    if (ok) {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('civil_db_path', path);
-      setState(() => _civilStatusLabel = 'السجل المدني: متصل ومؤمّن (${p.basename(path)})');
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Color(0xFF16A34A), content: Text('تم ربط وتأمين قاعدة السجل المدني بنجاح!')));
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Colors.redAccent, content: Text('الملف لا يحتوي على قاعدة السجل المدني!')));
+  Future<String?> _autoFindCivilDb() async {
+    final searchRoots = <Directory>[
+      Directory('/storage/emulated/0'),
+      Directory('/storage/emulated/0/Download'),
+      Directory('/storage/emulated/0/Documents'),
+      Directory('/storage/emulated/0/WatanArchive'),
+      Directory('/storage/emulated/0/Telegram'),
+      Directory('/storage/emulated/0/WhatsApp/Media/WhatsApp Documents'),
+      Directory('/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents'),
+    ];
+
+    try {
+      final storageDir = Directory('/storage');
+      if (await storageDir.exists()) {
+        await for (final entity in storageDir.list()) {
+          if (entity is Directory && !entity.path.contains('emulated') && !entity.path.contains('self')) {
+            searchRoots.add(entity);
+            searchRoots.add(Directory('${entity.path}/Download'));
+            searchRoots.add(Directory('${entity.path}/Documents'));
+          }
+        }
+      }
+    } catch (_) {}
+
+    for (final dir in searchRoots) {
+      try {
+        if (!await dir.exists()) continue;
+        final direct = File('${dir.path}/aids.db');
+        if (await direct.exists()) return direct.path;
+
+        await for (final item in dir.list(followLinks: false)) {
+          if (item is File && p.basename(item.path).toLowerCase() == 'aids.db') {
+            return item.path;
+          }
+        }
+      } catch (_) {}
     }
+
+    // بحث أعمق بمستوى واحد داخل مجلدات الذاكرة الداخلية
+    try {
+      final root = Directory('/storage/emulated/0');
+      await for (final sub in root.list(followLinks: false)) {
+        if (sub is Directory && !p.basename(sub.path).startsWith('.') && !sub.path.endsWith('/Android')) {
+          final candidate = File('${sub.path}/aids.db');
+          if (await candidate.exists()) return candidate.path;
+        }
+      }
+    } catch (_) {}
+
+    return null;
   }
 
-  Future<void> _openSecuritySettingsDialog() async {
-    final newPassCtrl = TextEditingController();
-    final List<int> newPattern = [];
-    bool bioEnabled = (widget.currentUser['biometric_enabled'] as int? ?? 0) == 1;
+  Future<void> _linkCivilDbFile() async {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(duration: Duration(seconds: 1), content: Text('جاري البحث التلقائي عن قاعدة السجل المدني في الهاتف...')),
+    );
 
+    final detectedPath = await _autoFindCivilDb();
+    if (!mounted) return;
+
+    if (detectedPath != null) {
+      final ok = await ArchiveDbService.instance.connectCivilRegistry(detectedPath);
+      if (!mounted) return;
+      if (ok) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('civil_db_path', detectedPath);
+        setState(() => _civilStatusLabel = 'السجل المدني: متصل ومؤمّن (${p.basename(detectedPath)})');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: const Color(0xFF16A34A), content: Text('تم العثور على القاعدة وربطها تلقائياً:\n$detectedPath')),
+        );
+        return;
+      }
+    }
+
+    final pathCtrl = TextEditingController(text: detectedPath ?? '/storage/emulated/0/aids.db');
     await showDialog(
       context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSt) => AlertDialog(
-          backgroundColor: const Color(0xFF1E293B),
-          title: const Text('إعدادات الأمان والدخول', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 16)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: newPassCtrl,
-                  obscureText: true,
-                  decoration: const InputDecoration(labelText: 'تغيير كلمة المرور (اتركه فارغاً للإبقاء)'),
-                ),
-                const SizedBox(height: 10),
-                SwitchListTile(
-                  value: bioEnabled,
-                  title: const Text('تفعيل الدخول ببصمة الإصبع / الوجه', style: TextStyle(fontSize: 13)),
-                  onChanged: (v) => setSt(() => bioEnabled = v),
-                ),
-                const Divider(),
-                const Text('تعيين / تحديث قفل النمط (اضغط 4 نقاط فأكثر):', style: TextStyle(fontSize: 12, color: Colors.amber)),
-                const SizedBox(height: 6),
-                SizedBox(
-                  width: 180,
-                  height: 180,
-                  child: GridView.builder(
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: 9,
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 10, mainAxisSpacing: 10),
-                    itemBuilder: (_, i) {
-                      final n = i + 1;
-                      final idx = newPattern.indexOf(n);
-                      return GestureDetector(
-                        onTap: () {
-                          if (idx == -1) setSt(() => newPattern.add(n));
-                        },
-                        child: Container(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: idx != -1 ? const Color(0xFF22C55E) : const Color(0xFF0F172A),
-                            border: Border.all(color: const Color(0xFF38BDF8)),
-                          ),
-                          child: Center(child: Text(idx != -1 ? '${idx + 1}' : '•')),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-              ],
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF1E293B),
+        title: const Text('ربط قاعدة السجل المدني (aids.db)', style: TextStyle(color: Color(0xFF38BDF8), fontSize: 15)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'لم يتم العثور على aids.db تلقائياً. أدخل مسار الملف يدوياً أو اختره من مدير الملفات:',
+              style: TextStyle(fontSize: 12, color: Colors.white70),
             ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-            ElevatedButton(
-              onPressed: () async {
-                final updates = <String, dynamic>{'biometric_enabled': bioEnabled ? 1 : 0};
-                if (newPassCtrl.text.isNotEmpty) {
-                  updates['password_hash'] = sha256Text(newPassCtrl.text);
-                }
-                if (newPattern.length >= 4) {
-                  updates['pattern_hash'] = sha256Text(newPattern.join('-'));
-                }
-                await ArchiveDbService.instance.db!.update('users', updates, where: 'username = ?', whereArgs: [username]);
-                widget.currentUser.addAll(updates);
-                if (ctx.mounted) Navigator.pop(ctx);
-                if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Color(0xFF16A34A), content: Text('تم تحديث إعدادات الحماية بنجاح!')));
-                }
-              },
-              child: const Text('حفظ التغييرات'),
+            const SizedBox(height: 10),
+            TextField(
+              controller: pathCtrl,
+              decoration: const InputDecoration(labelText: 'مسار ملف قاعدة البيانات', border: OutlineInputBorder()),
             ),
           ],
         ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+          OutlinedButton(
+            onPressed: () async {
+              final res = await FilePicker.platform.pickFiles(type: FileType.any, withData: false);
+              if (res != null && res.files.single.path != null) {
+                pathCtrl.text = res.files.single.path!;
+              }
+            },
+            child: const Text('تصفح'),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final targetPath = pathCtrl.text.trim();
+              final ok = await ArchiveDbService.instance.connectCivilRegistry(targetPath);
+              if (!mounted) return;
+              if (ok) {
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setString('civil_db_path', targetPath);
+                setState(() => _civilStatusLabel = 'السجل المدني: متصل ومؤمّن (${p.basename(targetPath)})');
+                if (ctx.mounted) Navigator.pop(ctx);
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(backgroundColor: Color(0xFF16A34A), content: Text('تم ربط وتأمين قاعدة السجل المدني بنجاح!')),
+                );
+              } else {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(backgroundColor: Colors.redAccent, content: Text('تعذر العثور على الملف أو فتحه! تأكد من المسار وصلاحية الوصول للملفات.')),
+                );
+              }
+            },
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+            child: const Text('ربط مباشر'),
+          ),
+        ],
       ),
     );
   }
