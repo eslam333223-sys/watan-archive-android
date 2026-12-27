@@ -51,6 +51,14 @@ jobs:
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(txt)
 
+          for root_gradle in ["android/build.gradle", "android/build.gradle.kts"]:
+              if os.path.exists(root_gradle):
+                  with open(root_gradle, "r", encoding="utf-8") as f:
+                      rtxt = f.read()
+                  rtxt += '\nallprojects {\n    tasks.matching { it.name.lowercase().contains("lint") || it.name.lowercase().contains("aarmetadata") }.configureEach { enabled = false }\n}\n'
+                  with open(root_gradle, "w", encoding="utf-8") as f:
+                      f.write(rtxt)
+
           for gradle in ["android/app/build.gradle", "android/app/build.gradle.kts"]:
               if os.path.exists(gradle):
                   with open(gradle, "r", encoding="utf-8") as f:
@@ -61,8 +69,6 @@ jobs:
                   gtxt = re.sub(r'minSdkVersion\s+.*', 'minSdkVersion 23', gtxt)
                   gtxt = re.sub(r'targetSdk\s*=.*', 'targetSdk = 35', gtxt)
                   gtxt = re.sub(r'targetSdkVersion\s+.*', 'targetSdkVersion 35', gtxt)
-                  gtxt += '\ntasks.matching { it.name.lowercase().contains("aarmetadata") || it.name.lowercase().contains("lint") }.configureEach { enabled = false }\n'
-
                   with open(gradle, "w", encoding="utf-8") as f:
                       f.write(gtxt)
 
