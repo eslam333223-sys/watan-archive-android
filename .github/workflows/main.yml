@@ -27,7 +27,6 @@ jobs:
       - name: Create Android & Project Scaffold
         run: |
           flutter create --platforms=android --org com.watan.archive --project-name watan_archive .
-          echo "flutter.minSdkVersion=23" >> android/local.properties
           python3 - << 'EOF'
           import os, re, glob
 
@@ -41,7 +40,6 @@ jobs:
           <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
           <uses-permission android:name="android.permission.CAMERA"/>
           <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
-          <uses-permission android:name="android.permission.USE_FINGERPRINT"/>
           """
           if "MANAGE_EXTERNAL_STORAGE" not in txt:
               txt = txt.replace("<application", perms + "\n    <application", 1)
@@ -53,23 +51,49 @@ jobs:
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(txt)
 
-          for kt in glob.glob("android/app/src/main/kotlin/**/MainActivity.kt", recursive=True):
-              with open(kt, "r", encoding="utf-8") as f:
-                  ktxt = f.read()
-              ktxt = ktxt.replace("io.flutter.embedding.android.FlutterActivity", "io.flutter.embedding.android.FlutterFragmentActivity")
-              ktxt = ktxt.replace("FlutterActivity()", "FlutterFragmentActivity()")
+          kt_files = glob.glob("android/app/src/main/kotlin/**/MainActivity.kt", recursive=True)
+          for kt in kt_files:
               with open(kt, "w", encoding="utf-8") as f:
-                  f.write(ktxt)
+                  f.write('''package com.watan.archive
 
-          for gradle in ["android/app/build.gradle", "android/app/build.gradle.kts"]:
-              if os.path.exists(gradle):
-                  with open(gradle, "r", encoding="utf-8") as f:
-                      gtxt = f.read()
-                  gtxt = gtxt.replace("flutter.minSdkVersion", "23")
-                  gtxt = gtxt.replace("minSdk = flutter.minSdkVersion", "minSdk = 23")
-                  gtxt = gtxt.replace("minSdkVersion flutter.minSdkVersion", "minSdkVersion 23")
-                  with open(gradle, "w", encoding="utf-8") as f:
-                      f.write(gtxt)
+          import android.hardware.biometrics.BiometricPrompt
+          import android.os.Build
+          import android.os.CancellationSignal
+          import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.embedding.engine.FlutterEngine
+          import io.flutter.plugin.common.MethodChannel
+
+          class MainActivity: FlutterActivity() {
+              private val CHANNEL = "com.watan.archive/security"
+
+              override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+                  super.configureFlutterEngine(flutterEngine)
+                  MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->
+                      if (call.method == "authenticateBiometric") {
+                          if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                              val prompt = BiometricPrompt.Builder(this)
+                                  .setTitle("وطن للأرشيف الإلكتروني")
+                                  .setSubtitle("التحقق ببصمة الإصبع أو الوجه")
+                                  .setNegativeButton("إلغاء", mainExecutor) { _, _ -> result.success(false) }
+                                  .build()
+                              prompt.authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
+                                  override fun onAuthenticationSucceeded(res: BiometricPrompt.AuthenticationResult?) {
+                                      result.success(true)
+                                  }
+                                  override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                                      result.success(false)
+                                  }
+                              })
+                          } else {
+                              result.success(false)
+                          }
+                      } else {
+                          result.notImplemented()
+                      }
+                  }
+              }
+          }
+          ''')
           EOF
 
       - name: Get dependencies
