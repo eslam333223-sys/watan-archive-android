@@ -51,6 +51,14 @@ jobs:
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(txt)
 
+          for gradle in ["android/app/build.gradle", "android/app/build.gradle.kts"]:
+              if os.path.exists(gradle):
+                  with open(gradle, "r", encoding="utf-8") as f:
+                      gtxt = f.read()
+                  gtxt = gtxt.replace("flutter.minSdkVersion", "23")
+                  with open(gradle, "w", encoding="utf-8") as f:
+                      f.write(gtxt)
+
           kt_files = glob.glob("android/app/src/main/kotlin/**/MainActivity.kt", recursive=True)
           for kt in kt_files:
               with open(kt, "w", encoding="utf-8") as f:
