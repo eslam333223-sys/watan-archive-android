@@ -1,9 +1,9 @@
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart' hide TextDirection;
-import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
@@ -49,6 +49,7 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
   final _passCtrl = TextEditingController();
   final List<int> _patternNodes = [];
   bool _showPatternPad = false;
+  bool _rememberMe = true;
   String _errMsg = '';
 
   @override
@@ -62,13 +63,27 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
       if (!await Permission.manageExternalStorage.isGranted) {
         await Permission.manageExternalStorage.request();
       }
+      await Permission.storage.request();
       await Permission.camera.request();
     }
     await ArchiveDbService.instance.initDatabase();
+    // تفعيل البصمة افتراضياً لحساب admin لتعمل مباشرة دون خطوات إضافية
+    await ArchiveDbService.instance.db!.update(
+      'users',
+      {'biometric_enabled': 1},
+      where: 'username = ? AND biometric_enabled = 0',
+      whereArgs: ['admin'],
+    );
+
     final prefs = await SharedPreferences.getInstance();
     final savedUser = prefs.getString('last_logged_user');
+    final savedPass = prefs.getString('last_logged_pass');
     if (savedUser != null && savedUser.isNotEmpty) {
       _userCtrl.text = savedUser;
+    }
+    if (savedPass != null && savedPass.isNotEmpty) {
+      _passCtrl.text = savedPass;
+      _rememberMe = true;
     }
     if (!mounted) return;
     setState(() => _initializing = false);
@@ -93,7 +108,7 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
   Future<void> _loginWithPattern() async {
     if (_patternNodes.length < 4) {
       setState(() {
-        _errMsg = 'يرجى رسم نمط مكون من 4 نقاط على الأقل.';
+        _errMsg = 'يرجى سحب النمط على 4 نقاط على الأقل.';
         _patternNodes.clear();
       });
       return;
@@ -111,7 +126,7 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
     final savedPattern = (userMap['pattern_hash'] ?? '').toString();
     if (savedPattern.isEmpty) {
       setState(() {
-        _errMsg = 'لم يتم تعيين نمط لهذا الحساب بعد! ادخل بكلمة المرور أولاً وعيّن النمط من الإعدادات.';
+        _errMsg = 'لم يتم تعيين نمط لهذا الحساب بعد! ادخل بكلمة المرور أولاً وعيّن النمط من أيقونة القفل بالأعلى.';
         _patternNodes.clear();
       });
       return;
@@ -141,18 +156,25 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
 
     try {
       const channel = MethodChannel('com.watan.archive/security');
-      final bool? didAuth = await channel.invokeMethod<bool>('authenticateBiometric');
-      if (didAuth == true) {
+      final String? authResult = await channel.invokeMethod<String>('authenticateBiometric');
+      if (authResult == 'SUCCESS') {
         await _proceedToHome(userMap);
+      } else if (authResult != null && authResult != 'CANCELLED') {
+        setState(() => _errMsg = authResult);
       }
-    } catch (_) {
-      setState(() => _errMsg = 'تعذر التحقق من البصمة على هذا الجهاز.');
+    } catch (e) {
+      setState(() => _errMsg = 'تعذر تشغيل البصمة: تأكد من تسجيل بصمة الإصبع أو الوجه في إعدادات الهاتف.');
     }
   }
 
   Future<void> _proceedToHome(Map<String, dynamic> userMap) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('last_logged_user', userMap['username'].toString());
+    if (_rememberMe && _passCtrl.text.isNotEmpty) {
+      await prefs.setString('last_logged_pass', _passCtrl.text);
+    } else if (!_rememberMe) {
+      await prefs.remove('last_logged_pass');
+    }
     await ArchiveDbService.instance.logAudit(
       userMap['username'].toString(),
       userMap['department'].toString(),
@@ -175,20 +197,20 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(22),
+          padding: const EdgeInsets.all(20),
           child: Card(
             color: const Color(0xFF1E293B),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
             child: Padding(
-              padding: const EdgeInsets.all(22),
+              padding: const EdgeInsets.all(20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.shield, size: 54, color: Color(0xFFFBBF24)),
-                  const SizedBox(height: 8),
-                  const Text('إدارة المباحث العامة', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
-                  const Text('وطن للأرشيف الإلكتروني', style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
-                  const SizedBox(height: 18),
+                  const Icon(Icons.shield, size: 50, color: Color(0xFFFBBF24)),
+                  const SizedBox(height: 6),
+                  const Text('إدارة المباحث العامة', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+                  const Text('وطن للأرشيف الإلكتروني', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+                  const SizedBox(height: 16),
                   TextField(
                     controller: _userCtrl,
                     decoration: InputDecoration(
@@ -199,14 +221,17 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
                         child: ChoiceChip(
                           label: const Center(child: Text('كلمة المرور')),
                           selected: !_showPatternPad,
-                          onSelected: (_) => setState(() => _showPatternPad = false),
+                          onSelected: (_) => setState(() {
+                            _showPatternPad = false;
+                            _errMsg = '';
+                          }),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -217,12 +242,13 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
                           onSelected: (_) => setState(() {
                             _showPatternPad = true;
                             _patternNodes.clear();
+                            _errMsg = '';
                           }),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 10),
                   if (!_showPatternPad) ...[
                     TextField(
                       controller: _passCtrl,
@@ -236,7 +262,16 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                       ),
                     ),
-                    const SizedBox(height: 14),
+                    CheckboxListTile(
+                      value: _rememberMe,
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      activeColor: const Color(0xFF22C55E),
+                      title: const Text('حفظ بيانات الدخول (تذكرني)', style: TextStyle(fontSize: 13, color: Colors.white70)),
+                      onChanged: (v) => setState(() => _rememberMe = v ?? true),
+                    ),
+                    const SizedBox(height: 4),
                     SizedBox(
                       width: double.infinity,
                       height: 46,
@@ -247,64 +282,26 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
                       ),
                     ),
                   ] else ...[
-                    const Text('اضغط على النقاط بالترتيب لرسم النمط:', style: TextStyle(fontSize: 12, color: Colors.white70)),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: 210,
-                      height: 210,
-                      child: GridView.builder(
-                        physics: const NeverScrollableScrollPhysics(),
-                        itemCount: 9,
-                        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                          crossAxisCount: 3,
-                          crossAxisSpacing: 14,
-                          mainAxisSpacing: 14,
-                        ),
-                        itemBuilder: (_, idx) {
-                          final nodeNum = idx + 1;
-                          final selectedOrder = _patternNodes.indexOf(nodeNum);
-                          final isSel = selectedOrder != -1;
-                          return GestureDetector(
-                            onTap: () {
-                              if (!isSel) {
-                                setState(() => _patternNodes.add(nodeNum));
-                              }
-                            },
-                            child: Container(
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: isSel ? const Color(0xFF38BDF8) : const Color(0xFF0F172A),
-                                border: Border.all(color: const Color(0xFF38BDF8), width: 2),
-                              ),
-                              child: Center(
-                                child: Text(
-                                  isSel ? '${selectedOrder + 1}' : '•',
-                                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: isSel ? Colors.black : Colors.white54),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                    const Text('اسحب إصبعك لتوصيل نقاط النمط:', style: TextStyle(fontSize: 12.5, color: Colors.white70)),
+                    const SizedBox(height: 10),
+                    PatternLockPad(
+                      size: 230,
+                      selectedNodes: _patternNodes,
+                      onChanged: (nodes) => setState(() {
+                        _patternNodes
+                          ..clear()
+                          ..addAll(nodes);
+                      }),
+                      onComplete: _loginWithPattern,
                     ),
                     const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: OutlinedButton(
-                            onPressed: () => setState(() => _patternNodes.clear()),
-                            child: const Text('مسح النمط'),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ElevatedButton(
-                            onPressed: _loginWithPattern,
-                            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
-                            child: const Text('فتح بالنمط'),
-                          ),
-                        ),
-                      ],
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => setState(() => _patternNodes.clear()),
+                        icon: const Icon(Icons.refresh, size: 18),
+                        label: const Text('إعادة رسم النمط'),
+                      ),
                     ),
                   ],
                   const SizedBox(height: 10),
@@ -330,6 +327,7 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
     );
   }
 }
+
 class DashboardHomeScreen extends StatefulWidget {
   final Map<String, dynamic> currentUser;
   const DashboardHomeScreen({super.key, required this.currentUser});
@@ -345,7 +343,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
   List<Map<String, dynamic>> _overdueSignals = [];
   final _searchCtrl = TextEditingController();
   String _statusFilter = 'الكل';
-  String _civilStatusLabel = 'قاعدة السجل المدني: غير مربوطة';
+  String _civilStatusLabel = 'قاعدة السجل المدني: جاري الفحص...';
   final List<String> _navDeptHistory = [];
 
   bool get isAdmin => widget.currentUser['role_level'] == 'admin';
@@ -374,14 +372,83 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
     }
   }
 
+  Future<String?> _autoFindCivilDb() async {
+    final searchRoots = <Directory>[
+      Directory('/storage/emulated/0'),
+      Directory('/storage/emulated/0/وطن'),
+      Directory('/storage/emulated/0/مباحث'),
+      Directory('/storage/emulated/0/Download'),
+      Directory('/storage/emulated/0/Documents'),
+      Directory('/storage/emulated/0/WatanArchive'),
+      Directory('/storage/emulated/0/Telegram'),
+      Directory('/storage/emulated/0/WhatsApp/Media/WhatsApp Documents'),
+      Directory('/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents'),
+    ];
+
+    try {
+      final storageDir = Directory('/storage');
+      if (await storageDir.exists()) {
+        await for (final entity in storageDir.list()) {
+          if (entity is Directory && !entity.path.contains('emulated') && !entity.path.contains('self')) {
+            searchRoots.add(entity);
+            searchRoots.add(Directory('${entity.path}/وطن'));
+            searchRoots.add(Directory('${entity.path}/Download'));
+            searchRoots.add(Directory('${entity.path}/Documents'));
+          }
+        }
+      }
+    } catch (_) {}
+
+    for (final dir in searchRoots) {
+      try {
+        if (!await dir.exists()) continue;
+        final direct = File('${dir.path}/aids.db');
+        if (await direct.exists()) return direct.path;
+      } catch (_) {}
+    }
+
+    // بحث شامل بعمق مستويين داخل كافة مجلدات الذاكرة الداخلية
+    try {
+      final root = Directory('/storage/emulated/0');
+      if (await root.exists()) {
+        await for (final sub1 in root.list(followLinks: false)) {
+          if (sub1 is Directory && !p.basename(sub1.path).startsWith('.') && !sub1.path.endsWith('/Android')) {
+            final f1 = File('${sub1.path}/aids.db');
+            if (await f1.exists()) return f1.path;
+            try {
+              await for (final sub2 in sub1.list(followLinks: false)) {
+                if (sub2 is Directory && !p.basename(sub2.path).startsWith('.')) {
+                  final f2 = File('${sub2.path}/aids.db');
+                  if (await f2.exists()) return f2.path;
+                }
+              }
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+
+    return null;
+  }
+
   Future<void> _initDashboard() async {
     final prefs = await SharedPreferences.getInstance();
-    final savedCivil = prefs.getString('civil_db_path') ?? '';
-    if (savedCivil.isNotEmpty && await File(savedCivil).exists()) {
-      final ok = await ArchiveDbService.instance.connectCivilRegistry(savedCivil);
-      if (ok && mounted) {
-        setState(() => _civilStatusLabel = 'السجل المدني: متصل ومؤمّن (${p.basename(savedCivil)})');
+    String targetPath = prefs.getString('civil_db_path') ?? '';
+    if (targetPath.isEmpty || !await File(targetPath).exists()) {
+      targetPath = await _autoFindCivilDb() ?? '';
+    }
+    if (targetPath.isNotEmpty && await File(targetPath).exists()) {
+      final ok = await ArchiveDbService.instance.connectCivilRegistry(targetPath);
+      if (ok) {
+        await prefs.setString('civil_db_path', targetPath);
+        if (mounted) {
+          setState(() => _civilStatusLabel = 'السجل المدني: متصل ومؤمّن (${p.basename(targetPath)})');
+        }
+      } else if (mounted) {
+        setState(() => _civilStatusLabel = 'قاعدة السجل المدني: غير مربوطة');
       }
+    } else if (mounted) {
+      setState(() => _civilStatusLabel = 'قاعدة السجل المدني: غير مربوطة');
     }
     await _refreshSignals();
   }
@@ -435,61 +502,14 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
     });
   }
 
-  Future<String?> _autoFindCivilDb() async {
-    final searchRoots = <Directory>[
-      Directory('/storage/emulated/0'),
-      Directory('/storage/emulated/0/Download'),
-      Directory('/storage/emulated/0/Documents'),
-      Directory('/storage/emulated/0/WatanArchive'),
-      Directory('/storage/emulated/0/Telegram'),
-      Directory('/storage/emulated/0/WhatsApp/Media/WhatsApp Documents'),
-      Directory('/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Documents'),
-    ];
-
-    try {
-      final storageDir = Directory('/storage');
-      if (await storageDir.exists()) {
-        await for (final entity in storageDir.list()) {
-          if (entity is Directory && !entity.path.contains('emulated') && !entity.path.contains('self')) {
-            searchRoots.add(entity);
-            searchRoots.add(Directory('${entity.path}/Download'));
-            searchRoots.add(Directory('${entity.path}/Documents'));
-          }
-        }
-      }
-    } catch (_) {}
-
-    for (final dir in searchRoots) {
-      try {
-        if (!await dir.exists()) continue;
-        final direct = File('${dir.path}/aids.db');
-        if (await direct.exists()) return direct.path;
-
-        await for (final item in dir.list(followLinks: false)) {
-          if (item is File && p.basename(item.path).toLowerCase() == 'aids.db') {
-            return item.path;
-          }
-        }
-      } catch (_) {}
+  Future<void> _linkCivilDbFile() async {
+    if (Platform.isAndroid && !await Permission.manageExternalStorage.isGranted) {
+      await Permission.manageExternalStorage.request();
     }
 
-    // بحث أعمق بمستوى واحد داخل مجلدات الذاكرة الداخلية
-    try {
-      final root = Directory('/storage/emulated/0');
-      await for (final sub in root.list(followLinks: false)) {
-        if (sub is Directory && !p.basename(sub.path).startsWith('.') && !sub.path.endsWith('/Android')) {
-          final candidate = File('${sub.path}/aids.db');
-          if (await candidate.exists()) return candidate.path;
-        }
-      }
-    } catch (_) {}
-
-    return null;
-  }
-
-  Future<void> _linkCivilDbFile() async {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(duration: Duration(seconds: 1), content: Text('جاري البحث التلقائي عن قاعدة السجل المدني في الهاتف...')),
+      const SnackBar(duration: Duration(seconds: 1), content: Text('جاري البحث التلقائي في جميع مجلدات الهاتف...')),
     );
 
     final detectedPath = await _autoFindCivilDb();
@@ -509,7 +529,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
       }
     }
 
-    final pathCtrl = TextEditingController(text: detectedPath ?? '/storage/emulated/0/aids.db');
+    final pathCtrl = TextEditingController(text: detectedPath ?? '/storage/emulated/0/وطن/aids.db');
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -520,12 +540,13 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'لم يتم العثور على aids.db تلقائياً. أدخل مسار الملف يدوياً أو اختره من مدير الملفات:',
-              style: TextStyle(fontSize: 12, color: Colors.white70),
+              'ملاحظة: الذاكرة الداخلية تبدأ دائماً بـ /storage/emulated/0/ متبوعة باسم المجلد.',
+              style: TextStyle(fontSize: 12, color: Colors.amber),
             ),
             const SizedBox(height: 10),
             TextField(
               controller: pathCtrl,
+              textDirection: TextDirection.ltr,
               decoration: const InputDecoration(labelText: 'مسار ملف قاعدة البيانات', border: OutlineInputBorder()),
             ),
           ],
@@ -556,7 +577,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
                 );
               } else {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(backgroundColor: Colors.redAccent, content: Text('تعذر العثور على الملف أو فتحه! تأكد من المسار وصلاحية الوصول للملفات.')),
+                  const SnackBar(backgroundColor: Colors.redAccent, content: Text('تعذر العثور على الملف! تأكد من المسار (/storage/emulated/0/...) ومنح صلاحية جميع الملفات.')),
                 );
               }
             },
@@ -567,6 +588,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
       ),
     );
   }
+
   Future<void> _openSecuritySettingsDialog() async {
     final newPassCtrl = TextEditingController();
     final List<int> newPattern = [];
@@ -587,40 +609,28 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
                   obscureText: true,
                   decoration: const InputDecoration(labelText: 'تغيير كلمة المرور (اتركه فارغاً للإبقاء)'),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 8),
                 SwitchListTile(
                   value: bioEnabled,
+                  contentPadding: EdgeInsets.zero,
                   title: const Text('تفعيل الدخول ببصمة الإصبع / الوجه', style: TextStyle(fontSize: 13)),
                   onChanged: (v) => setSt(() => bioEnabled = v),
                 ),
                 const Divider(),
-                const Text('تعيين / تحديث قفل النمط (اضغط 4 نقاط فأكثر):', style: TextStyle(fontSize: 12, color: Colors.amber)),
-                const SizedBox(height: 6),
-                SizedBox(
-                  width: 180,
-                  height: 180,
-                  child: GridView.builder(
-                    physics: const NeverScrollableScrollPhysics(),
-                    itemCount: 9,
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3, crossAxisSpacing: 10, mainAxisSpacing: 10),
-                    itemBuilder: (_, i) {
-                      final n = i + 1;
-                      final idx = newPattern.indexOf(n);
-                      return GestureDetector(
-                        onTap: () {
-                          if (idx == -1) setSt(() => newPattern.add(n));
-                        },
-                        child: Container(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: idx != -1 ? const Color(0xFF22C55E) : const Color(0xFF0F172A),
-                            border: Border.all(color: const Color(0xFF38BDF8)),
-                          ),
-                          child: Center(child: Text(idx != -1 ? '${idx + 1}' : '•')),
-                        ),
-                      );
-                    },
-                  ),
+                const Text('اسحب إصبعك لتعيين / تحديث قفل النمط (4 نقاط فأكثر):', style: TextStyle(fontSize: 12, color: Colors.amber)),
+                const SizedBox(height: 8),
+                PatternLockPad(
+                  size: 200,
+                  selectedNodes: newPattern,
+                  onChanged: (nodes) => setSt(() {
+                    newPattern
+                      ..clear()
+                      ..addAll(nodes);
+                  }),
+                ),
+                TextButton(
+                  onPressed: () => setSt(() => newPattern.clear()),
+                  child: const Text('مسح النمط المرسوم', style: TextStyle(fontSize: 12)),
                 ),
               ],
             ),
@@ -650,7 +660,6 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
       ),
     );
   }
-
   Future<void> _handleBackupAction({required bool isExport}) async {
     try {
       if (isExport) {
@@ -1036,9 +1045,9 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
   String _direction = 'وارد';
   late String _dept;
   String _task = '';
-  String _status = 'قيد العمل';
+  final String _status = 'قيد العمل';
   String _selectedRole = 'مطلوب';
-  DateTime _dueDate = DateTime.now().add(const Duration(hours: 72));
+  final DateTime _dueDate = DateTime.now().add(const Duration(hours: 72));
 
   List<String> _depts = [];
   List<String> _tasks = [];
@@ -1349,4 +1358,139 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
       ),
     );
   }
+}
+
+class PatternLockPad extends StatefulWidget {
+  final double size;
+  final List<int> selectedNodes;
+  final ValueChanged<List<int>> onChanged;
+  final VoidCallback? onComplete;
+
+  const PatternLockPad({
+    super.key,
+    this.size = 230,
+    required this.selectedNodes,
+    required this.onChanged,
+    this.onComplete,
+  });
+
+  @override
+  State<PatternLockPad> createState() => _PatternLockPadState();
+}
+
+class _PatternLockPadState extends State<PatternLockPad> {
+  Offset? _currentDrag;
+
+  Offset _nodeCenter(int index) {
+    final step = widget.size / 3.0;
+    final row = index ~/ 3;
+    final col = index % 3;
+    return Offset(col * step + step / 2.0, row * step + step / 2.0);
+  }
+
+  void _handleTouch(Offset localPos) {
+    setState(() => _currentDrag = localPos);
+    final hitRadius = widget.size / 7.5;
+    for (int i = 0; i < 9; i++) {
+      final nodeNum = i + 1;
+      if (!widget.selectedNodes.contains(nodeNum)) {
+        if ((localPos - _nodeCenter(i)).distance <= hitRadius) {
+          final updated = List<int>.from(widget.selectedNodes)..add(nodeNum);
+          widget.onChanged(updated);
+          break;
+        }
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.ltr,
+      child: GestureDetector(
+        onPanStart: (d) {
+          widget.onChanged(<int>[]);
+          _handleTouch(d.localPosition);
+        },
+        onPanUpdate: (d) => _handleTouch(d.localPosition),
+        onPanEnd: (_) {
+          setState(() => _currentDrag = null);
+          if (widget.selectedNodes.isNotEmpty && widget.onComplete != null) {
+            widget.onComplete!();
+          }
+        },
+        child: Container(
+          width: widget.size,
+          height: widget.size,
+          decoration: BoxDecoration(
+            color: const Color(0xFF0F172A),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: const Color(0xFF334155)),
+          ),
+          child: CustomPaint(
+            painter: _PatternPainter(
+              selectedNodes: widget.selectedNodes,
+              currentDrag: _currentDrag,
+              nodeCenterBuilder: _nodeCenter,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PatternPainter extends CustomPainter {
+  final List<int> selectedNodes;
+  final Offset? currentDrag;
+  final Offset Function(int) nodeCenterBuilder;
+
+  _PatternPainter({
+    required this.selectedNodes,
+    required this.currentDrag,
+    required this.nodeCenterBuilder,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final linePaint = Paint()
+      ..color = const Color(0xFF38BDF8)
+      ..strokeWidth = 4.5
+      ..strokeCap = StrokeCap.round;
+
+    for (int i = 0; i < selectedNodes.length - 1; i++) {
+      final p1 = nodeCenterBuilder(selectedNodes[i] - 1);
+      final p2 = nodeCenterBuilder(selectedNodes[i + 1] - 1);
+      canvas.drawLine(p1, p2, linePaint);
+    }
+
+    if (selectedNodes.isNotEmpty && currentDrag != null) {
+      final lastCenter = nodeCenterBuilder(selectedNodes.last - 1);
+      canvas.drawLine(lastCenter, currentDrag!, linePaint..color = const Color(0xFF38BDF8).withOpacity(0.55));
+    }
+
+    for (int i = 0; i < 9; i++) {
+      final center = nodeCenterBuilder(i);
+      final isSel = selectedNodes.contains(i + 1);
+
+      final outerPaint = Paint()
+        ..color = isSel ? const Color(0xFF38BDF8).withOpacity(0.22) : Colors.transparent
+        ..style = PaintingStyle.fill;
+      canvas.drawCircle(center, 22, outerPaint);
+
+      final ringPaint = Paint()
+        ..color = isSel ? const Color(0xFF22C55E) : const Color(0xFF475569)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2;
+      canvas.drawCircle(center, 18, ringPaint);
+
+      final dotPaint = Paint()
+        ..color = isSel ? const Color(0xFF22C55E) : Colors.white70
+        ..style = PaintingStyle.fill;
+      canvas.drawCircle(center, isSel ? 7 : 5, dotPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PatternPainter oldDelegate) => true;
 }
