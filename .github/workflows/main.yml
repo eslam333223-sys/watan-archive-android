@@ -84,7 +84,8 @@ jobs:
               "                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {",
               "                            if (!replied) {",
               "                                replied = true",
-              "                                if (errorCode == 10 || errorCode == 13) {
+              "                                if (errorCode == 10 || errorCode == 13) {",
+
               "                                    result.success(\"CANCELLED\")",
               "                                } else {",
               "                                    result.success(\"تعذر التحقق: \" + (errString?.toString() ?: \"تأكد من تسجيل البصمة أو الوجه في إعدادات الهاتف\"))",
