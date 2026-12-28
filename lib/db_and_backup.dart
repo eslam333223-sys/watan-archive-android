@@ -6,6 +6,64 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'security_and_license.dart';
 
+/// توحيد وتطبيع الأسماء العربية (تجاوز الفراغات، الهمزات، التاء المربوطة، والياء)
+String normalizeArabicName(String input) {
+  var s = input.trim();
+  s = s.replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '');
+  s = s.replaceAll(RegExp(r'[أإآٱؤئء]'), 'ا');
+  s = s.replaceAll('ة', 'ه');
+  s = s.replaceAll('ي', 'ى');
+  s = s.replaceAll(RegExp(r'\s+'), '');
+  return s.toLowerCase();
+}
+
+/// تعبير SQL لتطبيع العمود داخل قاعدة البيانات أثناء الاستعلام الفوري
+String sqlNormalizeColumn(String colName) {
+  return "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(COALESCE($colName,'')), ' ', ''), 'أ', 'ا'), 'إ', 'ا'), 'آ', 'ا'), 'ؤ', 'ا'), 'ئ', 'ا'), 'ة', 'ه'), 'ي', 'ى'), 'ـ', '')";
+}
+
+/// حساب مسافة التشابه الإملائي (Levenshtein) لتجاوز أخطاء الحروف
+int levenshteinDistance(String a, String b) {
+  if (a.isEmpty) return b.length;
+  if (b.isEmpty) return a.length;
+  final prev = List<int>.generate(b.length + 1, (i) => i);
+  final curr = List<int>.filled(b.length + 1, 0);
+  for (int i = 0; i < a.length; i++) {
+    curr[0] = i + 1;
+    for (int j = 0; j < b.length; j++) {
+      final cost = a[i] == b[j] ? 0 : 1;
+      final del = prev[j + 1] + 1;
+      final ins = curr[j] + 1;
+      final sub = prev[j] + cost;
+      curr[j + 1] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+    }
+    for (int j = 0; j <= b.length; j++) {
+      prev[j] = curr[j];
+    }
+  }
+  return prev[b.length];
+}
+
+/// فحص تطابق الاسم مع السماح بأخطاء إملائية في الحروف
+bool isFuzzyArabicMatch(String query, String target) {
+  final nq = normalizeArabicName(query);
+  final nt = normalizeArabicName(target);
+  if (nq.isEmpty) return true;
+  if (nt.contains(nq)) return true;
+
+  final maxErrors = nq.length <= 4 ? 1 : (nq.length <= 8 ? 2 : 3);
+  if (levenshteinDistance(nq, nt) <= maxErrors) return true;
+
+  if (nt.length > nq.length) {
+    final stepLen = nq.length;
+    for (int i = 0; i <= nt.length - stepLen; i++) {
+      final sub = nt.substring(i, i + stepLen);
+      if (levenshteinDistance(nq, sub) <= maxErrors) return true;
+    }
+  }
+  return false;
+}
+
 const List<String> kDefaultDepartments = [
   'المدير العام',
   'نائب المدير العام',
@@ -70,7 +128,6 @@ const List<String> kDefaultPersonRoles = [
   'متغيب',
   'صاحب منشأة',
 ];
-
 class ArchiveDbService {
   static final ArchiveDbService instance = ArchiveDbService._();
   ArchiveDbService._();
@@ -203,7 +260,7 @@ class ArchiveDbService {
           'display_name': 'المدير العام',
           'password_hash': sha256Text('8883277'),
           'pattern_hash': '',
-          'biometric_enabled': 0,
+          'biometric_enabled': 1,
           'role_level': 'admin',
           'department': 'المدير العام',
           'can_add': 1,
@@ -216,6 +273,7 @@ class ArchiveDbService {
       },
     );
   }
+
   Future<void> logAudit(String username, String dept, String action, String details) async {
     if (db == null) return;
     await db!.insert('audit_logs', {
@@ -227,7 +285,6 @@ class ArchiveDbService {
     });
   }
 
-  /// إنشاء مجلد باسم الملف/رقم الإشارة + التاريخ والوقت داخل مجلد القسم
   Future<Directory> createSignalArchiveFolder(String department, String fileTitleOrNumber) async {
     final safeDept = department.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
     final safeTitle = fileTitleOrNumber.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
@@ -240,20 +297,28 @@ class ArchiveDbService {
     return targetDir;
   }
 
-  /// ربط قاعدة السجل المدني مع فك القفل اللحظي وإغلاقه عند الخروج
+  /// ربط قاعدة السجل المدني بوضع القراءة فقط (Read-Only) لمنع أي تعديل أو تلف نهائياً
   Future<bool> connectCivilRegistry(String path) async {
     try {
       final f = File(path);
-      if (!await f.exists()) return false;
+      if (!await f.exists() || await f.length() < 1024 * 1024) return false;
+
+      // فحص الترويسة للقراءة فقط دون تعديل أي بايت في الملف
+      final raf = await f.open(mode: FileMode.read);
+      final header = await raf.read(16);
+      await raf.close();
+      final headerStr = String.fromCharCodes(header);
+      if (!headerStr.startsWith('SQLite format 3')) {
+        // الملف مقفل بتشفير خارجي: نرفض لمسه حتى لا يتلف
+        return false;
+      }
+
       if (civilDb != null && civilDb!.isOpen) {
         await civilDb!.close();
         civilDb = null;
       }
-      final locked = await LicenseAndSecurityManager.isCivilDbLocked(path);
-      if (locked) {
-        await LicenseAndSecurityManager.toggleCivilDbLock(path, lock: false);
-      }
-      final test = await openDatabase(path, readOnly: true);
+
+      final test = await openReadOnlyDatabase(path);
       final check = await test.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='users'");
       if (check.isEmpty) {
         await test.close();
@@ -268,43 +333,93 @@ class ArchiveDbService {
   }
 
   Future<void> lockCivilRegistryOnExit() async {
-    if (civilDbPath.isEmpty) return;
     try {
       if (civilDb != null && civilDb!.isOpen) {
         await civilDb!.close();
         civilDb = null;
       }
-      await LicenseAndSecurityManager.toggleCivilDbLock(civilDbPath, lock: true);
     } catch (_) {}
   }
 
-  Future<Map<String, dynamic>?> lookupPersonInCivilRegistry(String idNum) async {
-    if (civilDb == null || idNum.trim().isEmpty) return null;
+  /// البحث الذكي في قاعدة السجل المدني (برقم الهوية أو الاسم بجميع احتمالاته وتجاوز الأخطاء)
+  Future<List<Map<String, dynamic>>> searchPersonsInCivilRegistry(String queryInput) async {
+    final q = queryInput.trim();
+    if (civilDb == null || !civilDb!.isOpen || q.isEmpty) return [];
+
     try {
-      final clean = idNum.trim();
-      final rows = await civilDb!.rawQuery('SELECT * FROM users WHERE id = ? LIMIT 1', [int.tryParse(clean) ?? clean]);
-      if (rows.isEmpty) return null;
-      final r = Map<String, dynamic>.from(rows.first);
-      final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
-      String mobile = '';
-      try {
-        final mobTbl = await civilDb!.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='mobile_directory'");
-        if (mobTbl.isNotEmpty) {
-          final mRows = await civilDb!.rawQuery('SELECT mobile FROM mobile_directory WHERE id_num = ? LIMIT 1', [clean]);
-          if (mRows.isNotEmpty) mobile = (mRows.first['mobile'] ?? '').toString();
+      if (RegExp(r'^\d+$').hasMatch(q)) {
+        final rows = await civilDb!.rawQuery(
+          'SELECT * FROM users WHERE id = ? OR CAST(id AS TEXT) LIKE ? LIMIT 15',
+          [int.tryParse(q) ?? q, '%$q%'],
+        );
+        final out = <Map<String, dynamic>>[];
+        for (final r in rows) {
+          out.add(await _formatCivilUserRow(Map<String, dynamic>.from(r)));
         }
-      } catch (_) {}
-      return {
-        'id': clean,
-        'full_name': fullName,
-        'governorate': (r['governorate'] ?? '').toString(),
-        'birth_date': (r['birth_date'] ?? '').toString(),
-        'mother_name': (r['CI_MOTHER_ARB'] ?? '').toString(),
-        'mobile': mobile,
-      };
+        return out;
+      }
+
+      final normQ = normalizeArabicName(q);
+      final normExpr = sqlNormalizeColumn("TRIM(COALESCE(f_name,'') || COALESCE(sec_name,'') || COALESCE(third_name,'') || COALESCE(l_name,''))");
+
+      var rows = await civilDb!.rawQuery(
+        'SELECT * FROM users WHERE $normExpr LIKE ? LIMIT 25',
+        ['%$normQ%'],
+      );
+
+      if (rows.isEmpty && normQ.length >= 3) {
+        final prefix = normQ.substring(0, 2);
+        final suffix = normQ.substring(normQ.length - 2);
+        final candidates = await civilDb!.rawQuery(
+          'SELECT * FROM users WHERE $normExpr LIKE ? OR $normExpr LIKE ? LIMIT 300',
+          ['%$prefix%', '%$suffix%'],
+        );
+        final fuzzyMatched = <Map<String, dynamic>>[];
+        for (final r in candidates) {
+          final formatted = await _formatCivilUserRow(Map<String, dynamic>.from(r));
+          if (isFuzzyArabicMatch(q, formatted['full_name'].toString())) {
+            fuzzyMatched.add(formatted);
+            if (fuzzyMatched.length >= 20) break;
+          }
+        }
+        return fuzzyMatched;
+      }
+
+      final out = <Map<String, dynamic>>[];
+      for (final r in rows) {
+        out.add(await _formatCivilUserRow(Map<String, dynamic>.from(r)));
+      }
+      return out;
     } catch (_) {
-      return null;
+      return [];
     }
+  }
+
+  Future<Map<String, dynamic>> _formatCivilUserRow(Map<String, dynamic> r) async {
+    final idStr = (r['id'] ?? '').toString().trim();
+    final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
+    String mobile = '';
+    try {
+      final mobTbl = await civilDb!.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='mobile_directory'");
+      if (mobTbl.isNotEmpty && idStr.isNotEmpty) {
+        final mRows = await civilDb!.rawQuery('SELECT mobile FROM mobile_directory WHERE id_num = ? LIMIT 1', [idStr]);
+        if (mRows.isNotEmpty) mobile = (mRows.first['mobile'] ?? '').toString();
+      }
+    } catch (_) {}
+
+    return {
+      'id': idStr,
+      'full_name': fullName,
+      'governorate': (r['governorate'] ?? '').toString(),
+      'birth_date': (r['birth_date'] ?? '').toString(),
+      'mother_name': (r['CI_MOTHER_ARB'] ?? '').toString(),
+      'mobile': mobile,
+    };
+  }
+
+  Future<Map<String, dynamic>?> lookupPersonInCivilRegistry(String idNum) async {
+    final list = await searchPersonsInCivilRegistry(idNum);
+    return list.isNotEmpty ? list.first : null;
   }
 
   /// تصدير نسخة احتياطية (شاملة لكل الأقسام أو مخصصة لقسم واحد فقط)
