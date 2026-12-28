@@ -109,8 +109,9 @@ jobs:
           EOF
 
       - name: Get dependencies
-        run: flutter pub get
-
+        run: |
+          flutter pub get
+          dart run flutter_launcher_icons
       - name: Build Release APK
         run: flutter build apk --release
 
