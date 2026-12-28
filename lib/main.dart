@@ -67,7 +67,6 @@ class _BootAndLoginScreenState extends State<BootAndLoginScreen> {
       await Permission.camera.request();
     }
     await ArchiveDbService.instance.initDatabase();
-    // تفعيل البصمة افتراضياً لحساب admin لتعمل مباشرة دون خطوات إضافية
     await ArchiveDbService.instance.db!.update(
       'users',
       {'biometric_enabled': 1},
@@ -375,6 +374,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
   Future<String?> _autoFindCivilDb() async {
     final searchRoots = <Directory>[
       Directory('/storage/emulated/0'),
+      Directory('/storage/emulated/0/watn'),
       Directory('/storage/emulated/0/وطن'),
       Directory('/storage/emulated/0/مباحث'),
       Directory('/storage/emulated/0/Download'),
@@ -391,6 +391,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
         await for (final entity in storageDir.list()) {
           if (entity is Directory && !entity.path.contains('emulated') && !entity.path.contains('self')) {
             searchRoots.add(entity);
+            searchRoots.add(Directory('${entity.path}/watn'));
             searchRoots.add(Directory('${entity.path}/وطن'));
             searchRoots.add(Directory('${entity.path}/Download'));
             searchRoots.add(Directory('${entity.path}/Documents'));
@@ -403,23 +404,22 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
       try {
         if (!await dir.exists()) continue;
         final direct = File('${dir.path}/aids.db');
-        if (await direct.exists()) return direct.path;
+        if (await direct.exists() && await direct.length() > 1024 * 1024) return direct.path;
       } catch (_) {}
     }
 
-    // بحث شامل بعمق مستويين داخل كافة مجلدات الذاكرة الداخلية
     try {
       final root = Directory('/storage/emulated/0');
       if (await root.exists()) {
         await for (final sub1 in root.list(followLinks: false)) {
           if (sub1 is Directory && !p.basename(sub1.path).startsWith('.') && !sub1.path.endsWith('/Android')) {
             final f1 = File('${sub1.path}/aids.db');
-            if (await f1.exists()) return f1.path;
+            if (await f1.exists() && await f1.length() > 1024 * 1024) return f1.path;
             try {
               await for (final sub2 in sub1.list(followLinks: false)) {
                 if (sub2 is Directory && !p.basename(sub2.path).startsWith('.')) {
                   final f2 = File('${sub2.path}/aids.db');
-                  if (await f2.exists()) return f2.path;
+                  if (await f2.exists() && await f2.length() > 1024 * 1024) return f2.path;
                 }
               }
             } catch (_) {}
@@ -434,7 +434,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
   Future<void> _initDashboard() async {
     final prefs = await SharedPreferences.getInstance();
     String targetPath = prefs.getString('civil_db_path') ?? '';
-    if (targetPath.isEmpty || !await File(targetPath).exists()) {
+    if (targetPath.isEmpty || !await File(targetPath).exists() || await File(targetPath).length() < 1024 * 1024) {
       targetPath = await _autoFindCivilDb() ?? '';
     }
     if (targetPath.isNotEmpty && await File(targetPath).exists()) {
@@ -442,17 +442,16 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
       if (ok) {
         await prefs.setString('civil_db_path', targetPath);
         if (mounted) {
-          setState(() => _civilStatusLabel = 'السجل المدني: متصل ومؤمّن (${p.basename(targetPath)})');
+          setState(() => _civilStatusLabel = 'السجل المدني: متصل للقراءة فقط (${p.basename(targetPath)})');
         }
       } else if (mounted) {
-        setState(() => _civilStatusLabel = 'قاعدة السجل المدني: غير مربوطة');
+        setState(() => _civilStatusLabel = 'قاعدة السجل المدني: غير مربوطة أو مقفلة');
       }
     } else if (mounted) {
       setState(() => _civilStatusLabel = 'قاعدة السجل المدني: غير مربوطة');
     }
     await _refreshSignals();
   }
-
   Future<void> _refreshSignals() async {
     final db = ArchiveDbService.instance.db!;
     final dRows = await db.query('departments', orderBy: 'id ASC');
@@ -469,18 +468,44 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
       whereClauses.add('status = ?');
       whereArgs.add(_statusFilter);
     }
-    final q = _searchCtrl.text.trim();
-    if (q.isNotEmpty) {
-      whereClauses.add('(signal_number LIKE ? OR subject LIKE ? OR external_entity LIKE ? OR task_type LIKE ? OR signal_uid IN (SELECT signal_uid FROM signal_persons WHERE person_id LIKE ? OR full_name LIKE ?))');
-      whereArgs.addAll(['%$q%', '%$q%', '%$q%', '%$q%', '%$q%', '%$q%']);
-    }
 
-    final rows = await db.query(
+    final rawRows = await db.query(
       'signals',
       where: whereClauses.isEmpty ? null : whereClauses.join(' AND '),
       whereArgs: whereArgs.isEmpty ? null : whereArgs,
       orderBy: 'id DESC',
     );
+
+    final q = _searchCtrl.text.trim();
+    List<Map<String, dynamic>> rows;
+    if (q.isEmpty) {
+      rows = rawRows.map((e) => Map<String, dynamic>.from(e)).toList();
+    } else {
+      final allPersons = await db.query('signal_persons');
+      final personsBySignal = <String, List<Map<String, dynamic>>>{};
+      for (final pr in allPersons) {
+        final suid = pr['signal_uid'].toString();
+        personsBySignal.putIfAbsent(suid, () => []).add(pr);
+      }
+
+      rows = [];
+      for (final r in rawRows) {
+        final suid = r['signal_uid'].toString();
+        final combinedText = '${r['signal_number']} ${r['subject']} ${r['external_entity']} ${r['task_type']}';
+        bool matched = isFuzzyArabicMatch(q, combinedText);
+        if (!matched && personsBySignal.containsKey(suid)) {
+          for (final pr in personsBySignal[suid]!) {
+            if (isFuzzyArabicMatch(q, '${pr['person_id']} ${pr['full_name']}')) {
+              matched = true;
+              break;
+            }
+          }
+        }
+        if (matched) {
+          rows.add(Map<String, dynamic>.from(r));
+        }
+      }
+    }
 
     final now = DateTime.now();
     final overdue = <Map<String, dynamic>>[];
@@ -497,7 +522,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
     if (!mounted) return;
     setState(() {
       _deptList = depts;
-      _signals = rows.map((e) => Map<String, dynamic>.from(e)).toList();
+      _signals = rows;
       _overdueSignals = overdue;
     });
   }
@@ -521,15 +546,15 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
       if (ok) {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString('civil_db_path', detectedPath);
-        setState(() => _civilStatusLabel = 'السجل المدني: متصل ومؤمّن (${p.basename(detectedPath)})');
+        setState(() => _civilStatusLabel = 'السجل المدني: متصل للقراءة فقط (${p.basename(detectedPath)})');
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(backgroundColor: const Color(0xFF16A34A), content: Text('تم العثور على القاعدة وربطها تلقائياً:\n$detectedPath')),
+          SnackBar(backgroundColor: const Color(0xFF16A34A), content: Text('تم العثور على القاعدة وربطها بأمان:\n$detectedPath')),
         );
         return;
       }
     }
 
-    final pathCtrl = TextEditingController(text: detectedPath ?? '/storage/emulated/0/وطن/aids.db');
+    final pathCtrl = TextEditingController(text: detectedPath ?? '/storage/emulated/0/watn/aids.db');
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -540,7 +565,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'ملاحظة: الذاكرة الداخلية تبدأ دائماً بـ /storage/emulated/0/ متبوعة باسم المجلد.',
+              'ملاحظة: يجب أن تكون القاعدة غير مقفلة بتشفير خارجي وتبدأ بـ /storage/emulated/0/',
               style: TextStyle(fontSize: 12, color: Colors.amber),
             ),
             const SizedBox(height: 10),
@@ -570,14 +595,14 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
               if (ok) {
                 final prefs = await SharedPreferences.getInstance();
                 await prefs.setString('civil_db_path', targetPath);
-                setState(() => _civilStatusLabel = 'السجل المدني: متصل ومؤمّن (${p.basename(targetPath)})');
+                setState(() => _civilStatusLabel = 'السجل المدني: متصل للقراءة فقط (${p.basename(targetPath)})');
                 if (ctx.mounted) Navigator.pop(ctx);
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(backgroundColor: Color(0xFF16A34A), content: Text('تم ربط وتأمين قاعدة السجل المدني بنجاح!')),
+                  const SnackBar(backgroundColor: Color(0xFF16A34A), content: Text('تم ربط قاعدة السجل المدني بأمان للقراءة فقط!')),
                 );
               } else {
                 ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(backgroundColor: Colors.redAccent, content: Text('تعذر العثور على الملف! تأكد من المسار (/storage/emulated/0/...) ومنح صلاحية جميع الملفات.')),
+                  const SnackBar(backgroundColor: Colors.redAccent, content: Text('تعذر الفتح! تأكد من المسار وأن القاعدة مفكوكة التشفير وحجمها سليم.')),
                 );
               }
             },
@@ -660,6 +685,7 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> with WidgetsB
       ),
     );
   }
+
   Future<void> _handleBackupAction({required bool isExport}) async {
     try {
       if (isExport) {
@@ -1083,12 +1109,14 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
   }
 
   Future<void> _lookupAndAddPerson() async {
-    final idStr = _personIdCtrl.text.trim();
-    if (idStr.isEmpty) return;
+    final queryStr = _personIdCtrl.text.trim();
+    if (queryStr.isEmpty) return;
 
-    final found = await ArchiveDbService.instance.lookupPersonInCivilRegistry(idStr);
+    final matches = await ArchiveDbService.instance.searchPersonsInCivilRegistry(queryStr);
     if (!mounted) return;
-    if (found != null) {
+
+    if (matches.length == 1) {
+      final found = matches.first;
       setState(() {
         _linkedPersons.add({
           'person_id': found['id'],
@@ -1099,14 +1127,57 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
         });
         _personIdCtrl.clear();
       });
+    } else if (matches.length > 1) {
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: const Color(0xFF1E293B),
+          title: Text('اختر الشخص المطابق (${matches.length})', style: const TextStyle(color: Color(0xFF38BDF8), fontSize: 15)),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 300,
+            child: ListView.builder(
+              itemCount: matches.length,
+              itemBuilder: (_, i) {
+                final m = matches[i];
+                return ListTile(
+                  title: Text(m['full_name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5)),
+                  subtitle: Text('هوية: ${m['id']} | ${m['governorate']}', style: const TextStyle(fontSize: 11.5)),
+                  onTap: () {
+                    setState(() {
+                      _linkedPersons.add({
+                        'person_id': m['id'],
+                        'full_name': m['full_name'],
+                        'governorate': m['governorate'],
+                        'mobile': m['mobile'],
+                        'person_role': _selectedRole,
+                      });
+                      _personIdCtrl.clear();
+                    });
+                    Navigator.pop(ctx);
+                  },
+                );
+              },
+            ),
+          ),
+        ),
+      );
     } else {
-      final manualNameCtrl = TextEditingController();
+      final manualNameCtrl = TextEditingController(text: RegExp(r'^\d+$').hasMatch(queryStr) ? '' : queryStr);
+      final manualIdCtrl = TextEditingController(text: RegExp(r'^\d+$').hasMatch(queryStr) ? queryStr : '');
       final ok = await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           backgroundColor: const Color(0xFF1E293B),
-          title: const Text('إدخال اسم الشخص يدوياً'),
-          content: TextField(controller: manualNameCtrl, decoration: const InputDecoration(labelText: 'الاسم الكامل (غير موجود في السجل المربوط)')),
+          title: const Text('إدخال بيانات الشخص يدوياً'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: manualIdCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الهوية')),
+              const SizedBox(height: 8),
+              TextField(controller: manualNameCtrl, decoration: const InputDecoration(labelText: 'الاسم الكامل')),
+            ],
+          ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
             ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('إضافة')),
@@ -1116,7 +1187,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
       if (ok == true && manualNameCtrl.text.trim().isNotEmpty) {
         setState(() {
           _linkedPersons.add({
-            'person_id': idStr,
+            'person_id': manualIdCtrl.text.trim(),
             'full_name': manualNameCtrl.text.trim(),
             'governorate': '',
             'mobile': '',
@@ -1284,11 +1355,11 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
             const SizedBox(height: 10),
             TextField(controller: _notesCtrl, maxLines: 2, decoration: const InputDecoration(labelText: 'ملاحظات وتفاصيل إضافية', border: OutlineInputBorder())),
             const Divider(height: 24),
-            const Text('ربط الأشخاص (السجل المدني):', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF22C55E))),
+            const Text('ربط الأشخاص (بحث برقم الهوية أو الاسم):', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF22C55E))),
             const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(child: TextField(controller: _personIdCtrl, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'رقم الهوية', isDense: true, border: OutlineInputBorder()))),
+                Expanded(child: TextField(controller: _personIdCtrl, onSubmitted: (_) => _lookupAndAddPerson(), decoration: const InputDecoration(labelText: 'رقم الهوية أو الاسم', isDense: true, border: OutlineInputBorder()))),
                 const SizedBox(width: 6),
                 Expanded(
                   child: DropdownButtonFormField<String>(
@@ -1300,7 +1371,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
                   ),
                 ),
                 const SizedBox(width: 6),
-                ElevatedButton(onPressed: _lookupAndAddPerson, child: const Text('إضافة')),
+                ElevatedButton(onPressed: _lookupAndAddPerson, child: const Text('بحث/إضافة')),
               ],
             ),
             ..._linkedPersons.map((pr) => ListTile(
