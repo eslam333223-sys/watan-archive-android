@@ -422,9 +422,6 @@ class ArchiveDbService {
       )
     ''');
 
-      )
-    ''');
-
     await database.execute('''
       CREATE TABLE users (
         username TEXT PRIMARY KEY,
