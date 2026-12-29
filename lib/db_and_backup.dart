@@ -117,7 +117,17 @@ const List<String> kExhibitTypes = [
   'مستندات وأوراق رسمية',
   'مبرزات ومضبوطات أخرى',
 ];
-
+const List<String> kExternalEntities = [
+  'تحقيق معسكر جباليا',
+  'تحقيق جباليا النزلة',
+  'تحقيق بيت لاهيا',
+  'تحقيق بيت حانون',
+  'النيابة العامة',
+  'مدير المركز',
+  'مفتش التحقيق',
+  'مدير الدائرة',
+  'أخرى',
+];
 const Map<String, List<String>> kDefaultClassifications = {
   'الجرائم المتعلقة بالأموال': [
     'سرقة المساكن',
@@ -345,7 +355,7 @@ class ArchiveDbService {
     dbPath = p.join(rootDir, 'watan_archive.db');
     db = await openDatabase(
       dbPath,
-      version: 3,
+      version: 4,
       onCreate: (database, version) async {
         await _createAllTables(database);
         await _seedInitialData(database);
@@ -357,6 +367,7 @@ class ArchiveDbService {
         if (oldVersion < 3) {
           await _upgradeToV3(database);
         }
+        if (oldVersion < 4) await _upgradeToV4(database);
       },
     );
     await autoDiscoverAndConnectCivilRegistry();
@@ -406,7 +417,11 @@ class ArchiveDbService {
       CREATE TABLE officers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         officer_id TEXT UNIQUE NOT NULL,
-        full_name TEXT NOT NULL
+        full_name TEXT NOT NULL,
+        workplace TEXT DEFAULT ''
+      )
+    ''');
+
       )
     ''');
 
@@ -571,8 +586,13 @@ class ArchiveDbService {
     try { await database.execute("ALTER TABLE signals ADD COLUMN assigned_officer_name TEXT DEFAULT ''"); } catch (_) {}
     try { await database.execute("ALTER TABLE signals ADD COLUMN assigned_officer_id TEXT DEFAULT ''"); } catch (_) {}
   }
+  Future<void> _upgradeToV4(Database database) async {
+    try {
+      await database.execute("ALTER TABLE officers ADD COLUMN workplace TEXT DEFAULT ''");
+    } catch (_) {}
+  }
 
-  /// استيراد ملف إكسل (بيانات الضباط): يحتوي على رقم الهوية والاسم الرباعي
+  /// استيراد ملف إكسل (بيانات الضباط): رقم الهوية + الاسم الرباعي + مكان العمل
   Future<Map<String, dynamic>> importOfficersExcel(String excelPath) async {
     try {
       final bytes = await File(excelPath).readAsBytes();
@@ -590,6 +610,7 @@ class ArchiveDbService {
           if (row.length < 2) continue;
           final c0 = (row[0]?.value ?? '').toString().trim();
           final c1 = (row[1]?.value ?? '').toString().trim();
+          final c2 = row.length >= 3 ? (row[2]?.value ?? '').toString().trim() : '';
           if (c0.isEmpty || c1.isEmpty) continue;
 
           String officerId = '';
@@ -606,7 +627,7 @@ class ArchiveDbService {
 
           await txn.insert(
             'officers',
-            {'officer_id': officerId, 'full_name': fullName},
+            {'officer_id': officerId, 'full_name': fullName, 'workplace': c2},
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
           imported++;
@@ -616,14 +637,46 @@ class ArchiveDbService {
       if (imported == 0) {
         return {
           'ok': false,
-          'message': 'لم يتم العثور على بيانات ضباط صالحة! تأكد أن العمود الأول يحتوي رقم الهوية والثاني الاسم الرباعي.',
+          'message': 'لم يتم العثور على بيانات ضباط صالحة! تأكد من أعمدة: رقم الهوية، الاسم الرباعي، مكان العمل.',
         };
       }
-      return {'ok': true, 'message': 'تم ربط واستيراد ($imported) ضابط بنجاح من ملف بيانات الضباط!'};
+      return {'ok': true, 'message': 'تم ربط واستيراد ($imported) ضابط مع مكان العمل بنجاح!'};
     } catch (e) {
       return {'ok': false, 'message': 'فشل قراءة ملف الإكسل: $e'};
     }
   }
+
+  /// استعلام شامل موحد برقم الهوية أو الاسم أو رقم الاستدلال
+  Future<Map<String, dynamic>> unifiedQuickInquiry(String rawQuery) async {
+    final q = rawQuery.trim();
+    if (q.isEmpty || db == null) {
+      return {'civil': <Map<String, dynamic>>[], 'cases': <Map<String, dynamic>>[]};
+    }
+
+    final civilMatches = await searchPersonsInCivilRegistry(q);
+    final allSignals = await db!.query('signals', orderBy: 'created_at DESC');
+    final matchedCases = <Map<String, dynamic>>[];
+
+    for (final s in allSignals) {
+      final uid = s['signal_uid'].toString();
+      if (s['signal_number'].toString().contains(q) || isFuzzyArabicMatch(q, s['subject'].toString())) {
+        matchedCases.add(Map<String, dynamic>.from(s));
+        continue;
+      }
+      final persons = await db!.query('signal_persons', where: 'signal_uid = ?', whereArgs: [uid]);
+      for (final pr in persons) {
+        if (pr['person_id'].toString().contains(q) || isFuzzyArabicMatch(q, pr['full_name'].toString())) {
+          final caseCopy = Map<String, dynamic>.from(s);
+          caseCopy['_matched_person'] = '${pr['full_name']} (${pr['person_role']} - ${pr['person_id']})';
+          matchedCases.add(caseCopy);
+          break;
+        }
+      }
+    }
+
+    return {'civil': civilMatches, 'cases': matchedCases};
+  }
+
 
   Future<void> recordSignalStatusAction({
     required String signalUid,
