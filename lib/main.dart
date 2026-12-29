@@ -1,3 +1,4 @@
+import 'dart:ui' as ui;
 import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -567,7 +568,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             Text(
                               'Anas',
-                              textDirection: TextDirection.ltr,
+                              textDirection: ui.TextDirection.ltr
                               style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white, letterSpacing: 0.5),
                             ),
                           ],
@@ -631,7 +632,7 @@ class _PatternLockGridState extends State<PatternLockGrid> {
     return Column(
       children: [
         Directionality(
-          textDirection: TextDirection.ltr,
+          textDirection: ui.TextDirection.ltr
           child:        
         GestureDetector(
           onPanStart: (d) {
