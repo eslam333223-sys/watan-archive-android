@@ -548,7 +548,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     const SizedBox(height: 12),
                     Text(_err, textAlign: TextAlign.center, style: const TextStyle(color: Colors.redAccent)),
                   ],
-                ],
                       const SizedBox(height: 18),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -575,7 +574,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
 
-                
+                      ],                
               ),
             ),
           ),
