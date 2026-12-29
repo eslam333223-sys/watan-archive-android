@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:excel/excel.dart' as xl;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -16,12 +17,18 @@ class ReportsAndStatsPage extends StatefulWidget {
   final String currentDepartment;
   final bool isAdmin;
   final String username;
+  final VoidCallback? onOpenArchiveList;
+  final VoidCallback? onNewCasePressed;
+  final VoidCallback? onLogoutPressed;
 
   const ReportsAndStatsPage({
     super.key,
     required this.currentDepartment,
     required this.isAdmin,
     required this.username,
+    this.onOpenArchiveList,
+    this.onNewCasePressed,
+    this.onLogoutPressed,
   });
 
   @override
@@ -31,7 +38,7 @@ class ReportsAndStatsPage extends StatefulWidget {
 class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
   String _period = 'الكل';
   late String _selectedDeptFilter;
-  bool _includePersons = false;
+  bool _includePersons = true;
   bool _loading = true;
 
   List<String> _availableDepts = [];
@@ -41,13 +48,20 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
   Map<String, int> _statusCounts = {};
   Map<String, int> _mainCategoryCounts = {};
   Map<String, Map<String, int>> _subCategoryCountsByMain = {};
+  Map<String, int> _topSubCategories = {};
+  Map<String, int> _exhibitCounts = {};
+  Map<String, Map<String, int>> _deptBreakdown = {};
+
+  int _totalSuspects = 0;
+  int _totalDetained = 0;
+  int _totalSearchInquiries = 0;
 
   final List<String> _periods = ['الكل', 'يومي', 'أسبوعي', 'شهري', 'ربعي', 'نصف سنوي', 'سنوي'];
 
   @override
   void initState() {
     super.initState();
-    _selectedDeptFilter = widget.currentDepartment;
+    _selectedDeptFilter = widget.isAdmin ? 'جميع الأقسام' : widget.currentDepartment;
     _loadReportData();
   }
 
@@ -108,11 +122,25 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
     final stCounts = <String, int>{for (final s in kSignalActionStatuses) s: 0};
     final mainCounts = <String, int>{};
     final subCounts = <String, Map<String, int>>{};
+    final flatSubCounts = <String, int>{};
+    final exCounts = <String, int>{};
+    final dBreak = <String, Map<String, int>>{};
+
+    int suspects = 0;
+    int detained = 0;
+    int searchInq = 0;
 
     for (final r in rows) {
       final uid = r['signal_uid'].toString();
+      final deptName = r['department'].toString();
       final st = r['status'].toString();
       stCounts[st] = (stCounts[st] ?? 0) + 1;
+
+      dBreak.putIfAbsent(deptName, () => {'total': 0, 'done': 0, 'suspects': 0, 'search': 0});
+      dBreak[deptName]!['total'] = (dBreak[deptName]!['total'] ?? 0) + 1;
+      if (kClosedActionStatuses.contains(st)) {
+        dBreak[deptName]!['done'] = (dBreak[deptName]!['done'] ?? 0) + 1;
+      }
 
       final mainCat = (r['main_category'] ?? '').toString().trim().isNotEmpty
           ? r['main_category'].toString().trim()
@@ -121,16 +149,40 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
           ? r['sub_category'].toString().trim()
           : (r['task_type'] ?? 'غير محدد').toString().trim();
 
+      if (subCat.contains('بحث وتحري')) {
+        searchInq++;
+        dBreak[deptName]!['search'] = (dBreak[deptName]!['search'] ?? 0) + 1;
+      }
+
       mainCounts[mainCat] = (mainCounts[mainCat] ?? 0) + 1;
       subCounts.putIfAbsent(mainCat, () => {});
       subCounts[mainCat]![subCat] = (subCounts[mainCat]![subCat] ?? 0) + 1;
+      flatSubCounts[subCat] = (flatSubCounts[subCat] ?? 0) + 1;
+
+      final exhibit = (r['attached_exhibits'] ?? '').toString().trim();
+      if (exhibit.isNotEmpty && exhibit != 'لا يوجد مبرزات') {
+        exCounts[exhibit] = (exCounts[exhibit] ?? 0) + 1;
+      }
 
       final persons = await db.query('signal_persons', where: 'signal_uid = ?', whereArgs: [uid]);
       pMap[uid] = persons.map((e) => Map<String, dynamic>.from(e)).toList();
+      for (final pr in persons) {
+        final role = pr['person_role'].toString();
+        if (role == 'مشتبه به' || role == 'متهم' || role == 'مطلوب') {
+          suspects++;
+          dBreak[deptName]!['suspects'] = (dBreak[deptName]!['suspects'] ?? 0) + 1;
+        }
+        if (role == 'موقوف') {
+          detained++;
+        }
+      }
 
       final hist = await db.query('signal_status_history', where: 'signal_uid = ?', whereArgs: [uid], orderBy: 'id ASC');
       hMap[uid] = hist.map((e) => Map<String, dynamic>.from(e)).toList();
     }
+
+    final sortedTop = flatSubCounts.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final topMap = <String, int>{for (final e in sortedTop.take(9)) e.key: e.value};
 
     if (!mounted) return;
     setState(() {
@@ -141,10 +193,15 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
       _statusCounts = stCounts;
       _mainCategoryCounts = mainCounts;
       _subCategoryCountsByMain = subCounts;
+      _topSubCategories = topMap;
+      _exhibitCounts = exCounts;
+      _deptBreakdown = dBreak;
+      _totalSuspects = suspects;
+      _totalDetained = detained;
+      _totalSearchInquiries = searchInq;
       _loading = false;
     });
   }
-
   String _formatHistorySummary(String uid) {
     final list = _historyBySignal[uid] ?? [];
     if (list.isEmpty) return '';
@@ -153,18 +210,23 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
 
   Future<void> _exportExcel() async {
     final excel = xl.Excel.createExcel();
-    final sheet = excel['التقرير التفصيلي'];
+    final sheet = excel['سجل القضايا التفصيلي'];
     final statsSheet = excel['الإحصائية العددية'];
     excel.delete('Sheet1');
 
     final headers = <String>[
-      'رقم الإشارة',
-      'النوع',
+      'رقم الاستدلال',
+      'نوع القضية',
       'القسم',
       'التصنيف الرئيسي',
       'التصنيف الفرعي',
+      'الضابط المكلف',
+      'تاريخ التكليف',
+      'تاريخ الواقعة',
+      'مكان الواقعة',
+      'المبرزات المرفقة',
       'الجهة',
-      'الموضوع',
+      'موضوع القضية',
       'الإجراء / الحالة الحالية',
       'تاريخ الإدخال',
       'السجل الزمني للإجراءات',
@@ -185,6 +247,11 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
         xl.TextCellValue(s['department'].toString()),
         xl.TextCellValue(mainCat),
         xl.TextCellValue(subCat),
+        xl.TextCellValue((s['assigned_officer_name'] ?? '').toString()),
+        xl.TextCellValue((s['assignment_date'] ?? '').toString()),
+        xl.TextCellValue((s['incident_date'] ?? '').toString()),
+        xl.TextCellValue((s['incident_location'] ?? '').toString()),
+        xl.TextCellValue((s['attached_exhibits'] ?? '').toString()),
         xl.TextCellValue(s['external_entity'].toString()),
         xl.TextCellValue(s['subject'].toString()),
         xl.TextCellValue(s['status'].toString()),
@@ -205,9 +272,9 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
 
     final bytes = excel.encode();
     if (bytes == null) return;
-    final outPath = p.join(ArchiveDbService.instance.rootDir, 'تقرير_إحصائي_${_period}_${DateTime.now().millisecondsSinceEpoch}.xlsx');
+    final outPath = p.join(ArchiveDbService.instance.rootDir, 'التقرير_الإحصائي_${_period}_${DateTime.now().millisecondsSinceEpoch}.xlsx');
     await File(outPath).writeAsBytes(bytes);
-    await Share.shareXFiles([XFile(outPath)], text: 'تقرير إحصائي ($_period) - إدارة المباحث العامة');
+    await Share.shareXFiles([XFile(outPath)], text: 'التقرير الإحصائي ($_period) - إدارة المباحث العامة');
   }
 
   Future<void> _exportWordDoc() async {
@@ -215,12 +282,12 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
     sb.writeln('<html dir="rtl" lang="ar"><head><meta charset="utf-8"><style>');
     sb.writeln('body { font-family: Arial, sans-serif; direction: rtl; }');
     sb.writeln('table { width: 100%; border-collapse: collapse; margin-top: 12px; }');
-    sb.writeln('th, td { border: 1px solid #333; padding: 6px; text-align: right; font-size: 12px; }');
+    sb.writeln('th, td { border: 1px solid #333; padding: 6px; text-align: right; font-size: 11px; }');
     sb.writeln('th { background-color: #1E293B; color: #FFFFFF; }');
     sb.writeln('</style></head><body>');
     sb.writeln('<h2 style="text-align:center;">إدارة المباحث العامة - وطن للأرشيف الإلكتروني</h2>');
-    sb.writeln('<h3 style="text-align:center;">الإحصائية والتقرير الشامل ($_period) - النطاق: $_selectedDeptFilter</h3>');
-    sb.writeln('<p><b>إجمالي الإشارات:</b> ${_filteredSignals.length} | <b>تاريخ الإصدار:</b> ${DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now())}</p>');
+    sb.writeln('<h3 style="text-align:center;">التقرير الإحصائي الشامل ($_period) - النطاق: $_selectedDeptFilter</h3>');
+    sb.writeln('<p><b>إجمالي القضايا:</b> ${_filteredSignals.length} | <b>المشتبه بهم:</b> $_totalSuspects | <b>الموقوفون:</b> $_totalDetained</p>');
 
     sb.writeln('<h4>أولاً: الإحصائية العددية حسب الإجراءات:</h4><table><tr>');
     for (final st in kSignalActionStatuses) {
@@ -243,8 +310,8 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
     });
     sb.writeln('</table>');
 
-    sb.writeln('<h4>ثالثاً: سجل الإشارات التفصيلي وبصمات الإجراءات:</h4>');
-    sb.writeln('<table><tr><th>رقم الإشارة</th><th>القسم</th><th>التصنيف الرئيسي</th><th>التصنيف الفرعي</th><th>الموضوع</th><th>الإجراء الحالي</th><th>السجل الزمني للإجراءات</th>');
+    sb.writeln('<h4>ثالثاً: سجل القضايا التفصيلي:</h4>');
+    sb.writeln('<table><tr><th>رقم الاستدلال</th><th>القسم</th><th>التصنيف</th><th>الضابط المكلف</th><th>تاريخ الواقعة</th><th>مكان الواقعة</th><th>موضوع القضية</th><th>الإجراء</th>');
     if (_includePersons) sb.writeln('<th>الأشخاص المرتبطون</th>');
     sb.writeln('</tr>');
 
@@ -252,15 +319,15 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
       final uid = s['signal_uid'].toString();
       final persons = _personsBySignal[uid] ?? [];
       final pText = persons.map((pr) => '${pr['full_name']} (${pr['person_id']} - ${pr['person_role']})').join('<br>');
-      final mainCat = (s['main_category'] ?? '').toString().isNotEmpty ? s['main_category'].toString() : '-';
+      final mainCat = (s['main_category'] ?? '').toString();
       final subCat = (s['sub_category'] ?? '').toString().isNotEmpty ? s['sub_category'].toString() : s['task_type'].toString();
-      sb.writeln('<tr><td>${s['signal_number']}</td><td>${s['department']}</td><td>$mainCat</td><td>$subCat</td><td>${s['subject']}</td><td>${s['status']}</td><td>${_formatHistorySummary(uid)}</td>');
+      sb.writeln('<tr><td>${s['signal_number']}</td><td>${s['department']}</td><td>$mainCat - $subCat</td><td>${s['assigned_officer_name'] ?? ''}</td><td>${s['incident_date'] ?? ''}</td><td>${s['incident_location'] ?? ''}</td><td>${s['subject']}</td><td>${s['status']}</td>');
       if (_includePersons) sb.writeln('<td>$pText</td>');
       sb.writeln('</tr>');
     }
     sb.writeln('</table></body></html>');
 
-    final outPath = p.join(ArchiveDbService.instance.rootDir, 'تقرير_شامل_${_period}_${DateTime.now().millisecondsSinceEpoch}.doc');
+    final outPath = p.join(ArchiveDbService.instance.rootDir, 'التقرير_الشامل_${_period}_${DateTime.now().millisecondsSinceEpoch}.doc');
     await File(outPath).writeAsBytes(utf8.encode(sb.toString()));
     await Share.shareXFiles([XFile(outPath)], text: 'تقرير Word ($_period) - إدارة المباحث العامة');
   }
@@ -271,20 +338,19 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
       pw.MultiPage(
         pageFormat: PdfPageFormat.a4.landscape,
         build: (ctx) => [
-          pw.Header(level: 0, text: 'Watan Archive Report ($_period) | Total: ${_filteredSignals.length}'),
+          pw.Header(level: 0, text: 'Watan Archive Report ($_period) | Total Cases: ${_filteredSignals.length}'),
           pw.TableHelper.fromTextArray(
-            headers: ['Signal #', 'Department', 'Main Category', 'Sub Category', 'Subject', 'Status', 'Date'],
+            headers: ['Ref #', 'Department', 'Category', 'Officer', 'Location', 'Subject', 'Status'],
             data: _filteredSignals.map((s) {
-              final mainCat = (s['main_category'] ?? '').toString();
               final subCat = (s['sub_category'] ?? '').toString().isNotEmpty ? s['sub_category'].toString() : s['task_type'].toString();
               return [
                 s['signal_number'].toString(),
                 s['department'].toString(),
-                mainCat,
                 subCat,
+                (s['assigned_officer_name'] ?? '').toString(),
+                (s['incident_location'] ?? '').toString(),
                 s['subject'].toString(),
                 s['status'].toString(),
-                s['created_at'].toString().split(' ')[0],
               ];
             }).toList(),
           ),
@@ -295,6 +361,21 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
     final outPath = p.join(ArchiveDbService.instance.rootDir, 'تقرير_${_period}_${DateTime.now().millisecondsSinceEpoch}.pdf');
     await File(outPath).writeAsBytes(await pdf.save());
     await Share.shareXFiles([XFile(outPath)], text: 'تقرير PDF ($_period) - إدارة المباحث العامة');
+  }
+
+  Future<void> _shareSummaryText() async {
+    final sb = StringBuffer();
+    sb.writeln('📊 *التقرير الإحصائي الشامل - إدارة المباحث العامة*');
+    sb.writeln('النطاق: $_selectedDeptFilter | الفترة: $_period');
+    sb.writeln('• إجمالي القضايا والجولات: ${_filteredSignals.length}');
+    sb.writeln('• التكليفات المنجزة: ${(_statusCounts['منجز'] ?? 0) + (_statusCounts['نشاط منجز'] ?? 0)}');
+    sb.writeln('• مهام البحث والتحري: $_totalSearchInquiries');
+    sb.writeln('• إجمالي المشتبه بهم: $_totalSuspects | الموقوفين: $_totalDetained');
+    sb.writeln('------------------');
+    for (final st in kSignalActionStatuses) {
+      sb.writeln('• $st: ${_statusCounts[st] ?? 0}');
+    }
+    await Share.share(sb.toString());
   }
 
   Color _statusColor(String st) {
@@ -320,30 +401,132 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final totalCases = _filteredSignals.length;
+    final completedTasks = (_statusCounts['منجز'] ?? 0) + (_statusCounts['نشاط منجز'] ?? 0);
+    final incomingCases = _filteredSignals.where((s) => s['direction'] == 'وارد').length;
+    final maxBarVal = _topSubCategories.isEmpty ? 1 : _topSubCategories.values.reduce((a, b) => a > b ? a : b);
+
     return Scaffold(
+      backgroundColor: const Color(0xFF0A141E),
       appBar: AppBar(
-        backgroundColor: const Color(0xFF1E293B),
-        leading: IconButton(
-          tooltip: 'رجوع للخلف',
-          icon: const Icon(Icons.arrow_back, color: Color(0xFFFBBF24)),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: const Text('الإحصائيات الشاملة والتصنيفات', style: TextStyle(fontSize: 15, color: Color(0xFF38BDF8))),
+        backgroundColor: const Color(0xFF112233),
+        leading: Navigator.canPop(context)
+            ? IconButton(
+                tooltip: 'رجوع للخلف',
+                icon: const Icon(Icons.arrow_back, color: Color(0xFFFBBF24)),
+                onPressed: () => Navigator.pop(context),
+              )
+            : const Icon(Icons.shield, color: Color(0xFFFBBF24)),
+        title: const Text('الإحصائيات الشاملة والتصنيفات', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+        actions: [
+          IconButton(
+            tooltip: 'تحديث الإحصائيات',
+            icon: const Icon(Icons.refresh, color: Color(0xFF38BDF8)),
+            onPressed: _loadReportData,
+          ),
+          IconButton(
+            tooltip: 'مشاركة الإحصائية نصياً',
+            icon: const Icon(Icons.share, color: Color(0xFF22C55E)),
+            onPressed: _shareSummaryText,
+          ),
+          if (widget.onLogoutPressed != null)
+            IconButton(
+              tooltip: 'قفل وتسجيل خروج',
+              icon: const Icon(Icons.lock_outline, color: Colors.redAccent),
+              onPressed: widget.onLogoutPressed,
+            ),
+        ],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // ترويسة الإنفوجرافيك الرسمية
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF0F293A), Color(0xFF15384F)],
+                        begin: Alignment.topRight,
+                        end: Alignment.bottomLeft,
+                      ),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: const Color(0xFFD4AF37), width: 1.2),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(widget.currentDepartment, style: const TextStyle(fontSize: 11.5, color: Color(0xFFD4AF37), fontWeight: FontWeight.bold)),
+                            const Icon(Icons.local_police, color: Color(0xFFD4AF37), size: 30),
+                            Text('التقرير: $_period', style: const TextStyle(fontSize: 11.5, color: Color(0xFFD4AF37), fontWeight: FontWeight.bold)),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'التقرير الإحصائي الشامل لعام ${DateTime.now().year}',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
+                        ),
+                        const Text(
+                          'ملخص المهام الميدانية والقضايا والضبطيات والتصنيفات',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12, color: Colors.white70),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+
+                  // أزرار الوصول السريع لسجل القضايا وإدخال قضية جديدة
+                  if (widget.onOpenArchiveList != null || widget.onNewCasePressed != null) ...[
+                    Row(
+                      children: [
+                        if (widget.onOpenArchiveList != null)
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              onPressed: widget.onOpenArchiveList,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF0284C7),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                              ),
+                              icon: const Icon(Icons.folder_shared),
+                              label: const Text('سجل القضايا والأرشيف', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                            ),
+                          ),
+                        if (widget.onOpenArchiveList != null && widget.onNewCasePressed != null) const SizedBox(width: 8),
+                        if (widget.onNewCasePressed != null)
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              onPressed: () async {
+                                widget.onNewCasePressed!();
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: const Color(0xFF16A34A),
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(vertical: 12),
+                              ),
+                              icon: const Icon(Icons.add_circle_outline),
+                              label: const Text('إدخال قضية جديدة', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+
                   if (widget.isAdmin && _availableDepts.isNotEmpty) ...[
                     DropdownButtonFormField<String>(
                       value: _selectedDeptFilter,
                       decoration: InputDecoration(
                         labelText: 'نطاق الإحصائية (جميع الأقسام أو قسم محدد)',
                         filled: true,
-                        fillColor: const Color(0xFF1E293B),
+                        fillColor: const Color(0xFF132638),
                         border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                       ),
                       items: _availableDepts.map((d) => DropdownMenuItem(value: d, child: Text(d))).toList(),
@@ -354,8 +537,9 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
                         }
                       },
                     ),
-                    const SizedBox(height: 10),
+                    const SizedBox(height: 8),
                   ],
+
                   SingleChildScrollView(
                     scrollDirection: Axis.horizontal,
                     child: Row(
@@ -366,7 +550,7 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
                           child: ChoiceChip(
                             label: Text(pItem, style: TextStyle(fontWeight: FontWeight.bold, color: sel ? Colors.black : Colors.white)),
                             selected: sel,
-                            selectedColor: const Color(0xFF38BDF8),
+                            selectedColor: const Color(0xFFD4AF37),
                             onSelected: (_) {
                               setState(() => _period = pItem);
                               _loadReportData();
@@ -376,10 +560,222 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
                       }).toList(),
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
+
+                  // مؤشرات الأداء العام (4 بطاقات رئيسية كما في الصورة)
+                  _sectionBanner('مؤشرات الأداء العام'),
+                  const SizedBox(height: 8),
+                  GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    childAspectRatio: 2.1,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                    children: [
+                      _kpiCard('إجمالي المهام والقضايا', '$totalCases', Icons.assignment_turned_in),
+                      _kpiCard('مهام البحث والتحري', '$_totalSearchInquiries', Icons.search),
+                      _kpiCard('القضايا الواردة', '$incomingCases', Icons.move_to_inbox),
+                      _kpiCard('التكليفات المنجزة', '$completedTasks', Icons.verified),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+
+                  // توزيع المهام حسب الأقسام الجغرافية
+                  if (_deptBreakdown.isNotEmpty) ...[
+                    _sectionBanner('توزيع المهام حسب الأقسام'),
+                    const SizedBox(height: 8),
+                    Container(
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF132638),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFD4AF37).withOpacity(0.5)),
+                      ),
+                      child: Column(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 6),
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF1D3B53),
+                              borderRadius: BorderRadius.vertical(top: Radius.circular(11)),
+                            ),
+                            child: const Row(
+                              children: [
+                                Expanded(flex: 3, child: Text('القسم', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFFFBBF24)))),
+                                Expanded(flex: 2, child: Text('القضايا', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFFFBBF24)))),
+                                Expanded(flex: 2, child: Text('المنجزة', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFFFBBF24)))),
+                                Expanded(flex: 2, child: Text('المشتبه بهم', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFFFBBF24)))),
+                                Expanded(flex: 2, child: Text('بحث وتحري', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11.5, color: Color(0xFFFBBF24)))),
+                              ],
+                            ),
+                          ),
+                          ..._deptBreakdown.entries.map((e) => Container(
+                                padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 6),
+                                decoration: const BoxDecoration(border: Border(top: BorderSide(color: Colors.white12))),
+                                child: Row(
+                                  children: [
+                                    Expanded(flex: 3, child: Text(e.key, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold))),
+                                    Expanded(flex: 2, child: Text('${e.value['total'] ?? 0}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12))),
+                                    Expanded(flex: 2, child: Text('${e.value['done'] ?? 0}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: Color(0xFF22C55E)))),
+                                    Expanded(flex: 2, child: Text('${e.value['suspects'] ?? 0}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: Color(0xFFFBBF24)))),
+                                    Expanded(flex: 2, child: Text('${e.value['search'] ?? 0}', textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, color: Color(0xFF38BDF8)))),
+                                  ],
+                                ),
+                              )),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+
+                  // شريط إجمالي المشتبه بهم والموقوفين
+                  Row(
+                    children: [
+                      Expanded(child: _pillCounter('إجمالي المشتبه بهم: $_totalSuspects')),
+                      const SizedBox(width: 8),
+                      Expanded(child: _pillCounter('إجمالي الموقوفين: $_totalDetained موقوفاً')),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+
+                  // أبرز القضايا المسجلة بأشرطة بيانية أفقية
+                  if (_topSubCategories.isNotEmpty) ...[
+                    _sectionBanner('أبرز القضايا المسجلة'),
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF132638),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFD4AF37).withOpacity(0.4)),
+                      ),
+                      child: Column(
+                        children: _topSubCategories.entries.map((entry) {
+                          final ratio = (entry.value / maxBarVal).clamp(0.05, 1.0);
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  flex: 4,
+                                  child: Text(entry.key, style: const TextStyle(fontSize: 11.5), maxLines: 1, overflow: TextOverflow.ellipsis),
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  flex: 5,
+                                  child: Stack(
+                                    children: [
+                                      Container(height: 14, decoration: BoxDecoration(color: Colors.white10, borderRadius: BorderRadius.circular(4))),
+                                      FractionallySizedBox(
+                                        widthFactor: ratio,
+                                        child: Container(height: 14, decoration: BoxDecoration(color: const Color(0xFFD4AF37), borderRadius: BorderRadius.circular(4))),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                SizedBox(
+                                  width: 34,
+                                  child: Text('${entry.value}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFFFBBF24))),
+                                ),
+                              ],
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+
+                  // الضبطيات والمبرزات
+                  if (_exhibitCounts.isNotEmpty) ...[
+                    _sectionBanner('الضبطيات والمبرزات المرفقة'),
+                    const SizedBox(height: 8),
+                    GridView.count(
+                      crossAxisCount: 2,
+                      shrinkWrap: true,
+                      physics: const NeverScrollableScrollPhysics(),
+                      childAspectRatio: 2.5,
+                      crossAxisSpacing: 8,
+                      mainAxisSpacing: 8,
+                      children: _exhibitCounts.entries
+                          .map((e) => _kpiCard(e.key, '${e.value}', Icons.inventory_2))
+                          .toList(),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+
+                  // تفصيل الإجراءات السبعة
+                  _sectionBanner('تفصيل حالات الإنجاز والإجراءات'),
+                  const SizedBox(height: 8),
+                  GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    childAspectRatio: 2.45,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                    children: kSignalActionStatuses
+                        .map((st) => _statBox(st, '${_statusCounts[st] ?? 0}', _statusColor(st)))
+                        .toList(),
+                  ),
+                  const SizedBox(height: 14),
+
+                  // الإحصائية العددية لكل تصنيف رئيسي وفرعي
+                  _sectionBanner('الإحصائية العددية لكل تصنيف رئيسي وفرعي'),
+                  const SizedBox(height: 8),
+                  if (_mainCategoryCounts.isEmpty)
+                    const Card(
+                      color: Color(0xFF132638),
+                      child: Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text('لا توجد قضايا مسجلة في هذه الفترة.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
+                      ),
+                    )
+                  else
+                    ..._mainCategoryCounts.entries.map((entry) {
+                      final mainTitle = entry.key;
+                      final mainTotal = entry.value;
+                      final subMap = _subCategoryCountsByMain[mainTitle] ?? {};
+                      return Card(
+                        color: const Color(0xFF132638),
+                        margin: const EdgeInsets.only(bottom: 8),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(color: const Color(0xFFD4AF37).withOpacity(0.4)),
+                        ),
+                        child: ExpansionTile(
+                          initiallyExpanded: false,
+                          iconColor: const Color(0xFFFBBF24),
+                          title: Text(mainTitle, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.white)),
+                          trailing: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(color: const Color(0xFFD4AF37), borderRadius: BorderRadius.circular(12)),
+                            child: Text('$mainTotal', style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 13)),
+                          ),
+                          children: subMap.entries.map((subEntry) {
+                            return Container(
+                              decoration: const BoxDecoration(
+                                border: Border(top: BorderSide(color: Color(0xFF334155), width: 0.6)),
+                              ),
+                              child: ListTile(
+                                dense: true,
+                                leading: const Icon(Icons.subdirectory_arrow_left, size: 16, color: Color(0xFF22C55E)),
+                                title: Text(subEntry.key, style: const TextStyle(fontSize: 12.5, color: Colors.white70)),
+                                trailing: Text(
+                                  '${subEntry.value}',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF22C55E)),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      );
+                    }),
+                  const SizedBox(height: 14),
                   SwitchListTile(
                     value: _includePersons,
-                    tileColor: const Color(0xFF1E293B),
+                    tileColor: const Color(0xFF132638),
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     title: const Text('تضمين بيانات الأشخاص في التقرير المصدّر', style: TextStyle(fontSize: 13)),
                     onChanged: (v) => setState(() => _includePersons = v),
@@ -415,75 +811,65 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 14),
-                  const Text('أولاً: الإحصائية العامة الشاملة (حسب الإجراء):', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFFFBBF24))),
-                  const SizedBox(height: 8),
-                  GridView.count(
-                    crossAxisCount: 2,
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    childAspectRatio: 2.35,
-                    crossAxisSpacing: 8,
-                    mainAxisSpacing: 8,
-                    children: [
-                      _statBox('إجمالي الإشارات الكلي', '${_filteredSignals.length}', const Color(0xFFFBBF24)),
-                      ...kSignalActionStatuses.map((st) => _statBox(st, '${_statusCounts[st] ?? 0}', _statusColor(st))),
-                    ],
-                  ),
                   const SizedBox(height: 16),
-                  const Text('ثانياً: الإحصائية العددية لكل تصنيف رئيسي وفرعي:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF38BDF8))),
-                  const SizedBox(height: 8),
-                  if (_mainCategoryCounts.isEmpty)
-                    const Card(
-                      color: Color(0xFF1E293B),
-                      child: Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Text('لا توجد إشارات مسجلة في هذه الفترة.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white70)),
-                      ),
-                    )
-                  else
-                    ..._mainCategoryCounts.entries.map((entry) {
-                      final mainTitle = entry.key;
-                      final mainTotal = entry.value;
-                      final subMap = _subCategoryCountsByMain[mainTitle] ?? {};
-                      return Card(
-                        color: const Color(0xFF1E293B),
-                        margin: const EdgeInsets.only(bottom: 8),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          side: BorderSide(color: const Color(0xFF38BDF8).withOpacity(0.35)),
-                        ),
-                        child: ExpansionTile(
-                          initiallyExpanded: true,
-                          iconColor: const Color(0xFFFBBF24),
-                          title: Text(mainTitle, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Colors.white)),
-                          trailing: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                            decoration: BoxDecoration(color: const Color(0xFF38BDF8), borderRadius: BorderRadius.circular(12)),
-                            child: Text('$mainTotal', style: const TextStyle(color: Colors.black, fontWeight: FontWeight.bold, fontSize: 13)),
-                          ),
-                          children: subMap.entries.map((subEntry) {
-                            return Container(
-                              decoration: const BoxDecoration(
-                                border: Border(top: BorderSide(color: Color(0xFF334155), width: 0.6)),
-                              ),
-                              child: ListTile(
-                                dense: true,
-                                leading: const Icon(Icons.subdirectory_arrow_left, size: 16, color: Color(0xFF22C55E)),
-                                title: Text(subEntry.key, style: const TextStyle(fontSize: 12.5, color: Colors.white70)),
-                                trailing: Text(
-                                  '${subEntry.value}',
-                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF22C55E)),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      );
-                    }),
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _sectionBanner(String title) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A364D),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFD4AF37), width: 1),
+      ),
+      child: Text(
+        title,
+        textAlign: TextAlign.center,
+        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFFFBBF24)),
+      ),
+    );
+  }
+
+  Widget _kpiCard(String title, String val, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: const Color(0xFF132638),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFD4AF37).withOpacity(0.55)),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, color: const Color(0xFFD4AF37), size: 26),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(val, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+                Text(title, style: const TextStyle(fontSize: 11, color: Colors.white70), maxLines: 1, overflow: TextOverflow.ellipsis),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _pillCounter(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A364D),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFD4AF37).withOpacity(0.6)),
+      ),
+      child: Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
     );
   }
 
@@ -491,21 +877,20 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: const Color(0xFF1E293B),
+        color: const Color(0xFF132638),
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: col.withOpacity(0.55)),
       ),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          Text(val, style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: col)),
+          Text(val, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: col)),
           Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11.5, color: Colors.white70)),
         ],
       ),
     );
   }
 }
-
 class AdminControlCenterPage extends StatefulWidget {
   const AdminControlCenterPage({super.key});
 
@@ -519,6 +904,7 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
   String _selectedMainCategory = '';
   List<String> _subCategories = [];
   List<Map<String, dynamic>> _users = [];
+  List<Map<String, dynamic>> _officers = [];
   final _devCodeCtrl = TextEditingController();
   int _licenseDays = 365;
   String _generatedKey = '';
@@ -534,6 +920,7 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
     final dRows = await db.query('departments', orderBy: 'id ASC');
     final mRows = await db.query('main_categories', orderBy: 'id ASC');
     final uRows = await db.query('users');
+    final oRows = await db.query('officers', orderBy: 'full_name ASC');
 
     final dList = dRows.map((e) => e['name'].toString()).toList();
     final mList = mRows.map((e) => e['name'].toString()).toList();
@@ -552,6 +939,7 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
       _mainCategories = mList;
       _subCategories = sRows.map((e) => e['sub_name'].toString()).toList();
       _users = uRows.map((e) => Map<String, dynamic>.from(e)).toList();
+      _officers = oRows.map((e) => Map<String, dynamic>.from(e)).toList();
     });
   }
 
@@ -654,6 +1042,7 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
       await _reloadAll();
     }
   }
+
   Future<void> _addOrEditUserDialog({Map<String, dynamic>? existingUser}) async {
     final isEdit = existingUser != null;
     final uCtrl = TextEditingController(text: isEdit ? existingUser['username'].toString() : '');
@@ -733,7 +1122,7 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                     }
                   }),
                 ),
-                CheckboxListTile(value: cAdd, title: const Text('إدخال إشارات'), onChanged: (v) => setSt(() => cAdd = v ?? false)),
+                CheckboxListTile(value: cAdd, title: const Text('إدخال قضايا'), onChanged: (v) => setSt(() => cAdd = v ?? false)),
                 CheckboxListTile(value: cEdit, title: const Text('تعديل واعتماد'), onChanged: (v) => setSt(() => cEdit = v ?? false)),
                 CheckboxListTile(value: cDel, title: const Text('حذف سجلات'), onChanged: (v) => setSt(() => cDel = v ?? false)),
                 CheckboxListTile(value: cTrans, title: const Text('تحويل بين الأقسام'), onChanged: (v) => setSt(() => cTrans = v ?? false)),
@@ -781,10 +1170,24 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
     );
   }
 
+  Future<void> _importOfficersSheet() async {
+    final pick = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xlsx', 'xls']);
+    if (pick == null || pick.files.single.path == null) return;
+    final res = await ArchiveDbService.instance.importOfficersExcel(pick.files.single.path!);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: res['ok'] == true ? const Color(0xFF16A34A) : Colors.redAccent,
+        content: Text(res['message'].toString()),
+      ),
+    );
+    await _reloadAll();
+  }
+
   @override
   Widget build(BuildContext context) {
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           backgroundColor: const Color(0xFF1E293B),
@@ -799,6 +1202,7 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
             tabs: [
               Tab(text: 'الأقسام'),
               Tab(text: 'التصنيفات والمهام'),
+              Tab(text: 'بيانات الضباط'),
               Tab(text: 'المستخدمون'),
               Tab(text: 'تفعيل الأجهزة'),
             ],
@@ -806,7 +1210,7 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
         ),
         body: TabBarView(
           children: [
-            // 1. تبويب إدارة الأقسام
+            // 1. الأقسام
             Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -832,12 +1236,10 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 IconButton(
-                                  tooltip: 'تعديل القسم',
                                   icon: const Icon(Icons.edit, color: Color(0xFF38BDF8)),
                                   onPressed: () => _addOrEditDepartment(oldDept: dName),
                                 ),
                                 IconButton(
-                                  tooltip: 'حذف القسم',
                                   icon: const Icon(Icons.delete, color: Colors.redAccent),
                                   onPressed: () async {
                                     await ArchiveDbService.instance.db!.delete('departments', where: 'name = ?', whereArgs: [dName]);
@@ -854,7 +1256,7 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                 ],
               ),
             ),
-            // 2. تبويب إدارة التصنيفات والمهام لجميع الأقسام
+            // 2. التصنيفات والمهام
             Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -876,19 +1278,10 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                           },
                         ),
                       ),
-                      IconButton(
-                        tooltip: 'إضافة تصنيف رئيسي',
-                        icon: const Icon(Icons.add_circle, color: Color(0xFF22C55E)),
-                        onPressed: () => _addOrEditMainCategory(),
-                      ),
+                      IconButton(icon: const Icon(Icons.add_circle, color: Color(0xFF22C55E)), onPressed: () => _addOrEditMainCategory()),
                       if (_selectedMainCategory.isNotEmpty) ...[
+                        IconButton(icon: const Icon(Icons.edit, color: Color(0xFF38BDF8)), onPressed: () => _addOrEditMainCategory(oldMain: _selectedMainCategory)),
                         IconButton(
-                          tooltip: 'تعديل التصنيف الرئيسي',
-                          icon: const Icon(Icons.edit, color: Color(0xFF38BDF8)),
-                          onPressed: () => _addOrEditMainCategory(oldMain: _selectedMainCategory),
-                        ),
-                        IconButton(
-                          tooltip: 'حذف التصنيف الرئيسي',
                           icon: const Icon(Icons.delete, color: Colors.redAccent),
                           onPressed: () async {
                             final db = ArchiveDbService.instance.db!;
@@ -921,18 +1314,11 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                IconButton(
-                                  icon: const Icon(Icons.edit, color: Color(0xFF38BDF8)),
-                                  onPressed: () => _addOrEditSubCategory(oldSub: subName),
-                                ),
+                                IconButton(icon: const Icon(Icons.edit, color: Color(0xFF38BDF8)), onPressed: () => _addOrEditSubCategory(oldSub: subName)),
                                 IconButton(
                                   icon: const Icon(Icons.delete, color: Colors.redAccent),
                                   onPressed: () async {
-                                    await ArchiveDbService.instance.db!.delete(
-                                      'sub_categories',
-                                      where: 'main_category = ? AND sub_name = ?',
-                                      whereArgs: [_selectedMainCategory, subName],
-                                    );
+                                    await ArchiveDbService.instance.db!.delete('sub_categories', where: 'main_category = ? AND sub_name = ?', whereArgs: [_selectedMainCategory, subName]);
                                     await _reloadAll();
                                   },
                                 ),
@@ -946,7 +1332,48 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                 ],
               ),
             ),
-            // 3. تبويب المستخدمون (إضافة + تعديل + تفعيل)
+            // 3. بيانات الضباط (ربط مستند Excel)
+            Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ElevatedButton.icon(
+                    onPressed: _importOfficersSheet,
+                    style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white, padding: const EdgeInsets.symmetric(vertical: 12)),
+                    icon: const Icon(Icons.upload_file),
+                    label: const Text('ربط واستيراد مستند إكسل (بيانات الضباط)', style: TextStyle(fontWeight: FontWeight.bold)),
+                  ),
+                  const SizedBox(height: 8),
+                  Text('عدد الضباط المربوطين حالياً: ${_officers.length}', style: const TextStyle(color: Color(0xFFFBBF24), fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: _officers.length,
+                      itemBuilder: (_, i) {
+                        final of = _officers[i];
+                        return Card(
+                          color: const Color(0xFF1E293B),
+                          child: ListTile(
+                            leading: const Icon(Icons.military_tech, color: Color(0xFFFBBF24)),
+                            title: Text(of['full_name'].toString()),
+                            subtitle: Text('رقم الهوية: ${of['officer_id']}'),
+                            trailing: IconButton(
+                              icon: const Icon(Icons.delete, color: Colors.redAccent),
+                              onPressed: () async {
+                                await ArchiveDbService.instance.db!.delete('officers', where: 'id = ?', whereArgs: [of['id']]);
+                                await _reloadAll();
+                              },
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // 4. المستخدمون
             Padding(
               padding: const EdgeInsets.all(14),
               child: Column(
@@ -968,17 +1395,13 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                         return Card(
                           color: const Color(0xFF1E293B),
                           child: ListTile(
-                            leading: Icon(
-                              active ? Icons.check_circle : Icons.block,
-                              color: active ? const Color(0xFF22C55E) : Colors.redAccent,
-                            ),
+                            leading: Icon(active ? Icons.check_circle : Icons.block, color: active ? const Color(0xFF22C55E) : Colors.redAccent),
                             title: Text('${u['display_name']} (${u['username']})'),
                             subtitle: Text('القسم: ${u['department']} | ${active ? "مفعّل" : "موقوف"}'),
                             trailing: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 IconButton(
-                                  tooltip: 'تعديل بيانات وكلمة مرور وتفعيل المستخدم',
                                   icon: const Icon(Icons.edit, color: Color(0xFF38BDF8)),
                                   onPressed: () => _addOrEditUserDialog(existingUser: u),
                                 ),
@@ -986,7 +1409,6 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                                   const Icon(Icons.shield, color: Colors.amber)
                                 else
                                   IconButton(
-                                    tooltip: 'حذف المستخدم',
                                     icon: const Icon(Icons.delete, color: Colors.redAccent),
                                     onPressed: () async {
                                       await ArchiveDbService.instance.db!.delete('users', where: 'username = ?', whereArgs: [u['username']]);
@@ -1003,7 +1425,7 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                 ],
               ),
             ),
-            // 4. تبويب تفعيل الأجهزة
+            // 5. تفعيل الأجهزة
             SingleChildScrollView(
               padding: const EdgeInsets.all(16),
               child: Column(
