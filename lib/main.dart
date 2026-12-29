@@ -567,48 +567,107 @@ class PatternLockGrid extends StatefulWidget {
 
 class _PatternLockGridState extends State<PatternLockGrid> {
   final List<int> _selected = [];
+  Offset? _currentDragPos;
+
+  static const double _boxSize = 230.0;
+
+  Offset _centerOfNode(int idx) {
+    final row = idx ~/ 3;
+    final col = idx % 3;
+    const cell = _boxSize / 3.0;
+    return Offset(col * cell + cell / 2.0, row * cell + cell / 2.0);
+  }
+
+  void _handleTouch(Offset localPos) {
+    setState(() {
+      _currentDragPos = localPos;
+      for (int i = 0; i < 9; i++) {
+        if (!_selected.contains(i)) {
+          final center = _centerOfNode(i);
+          if ((localPos - center).distance <= 30.0) {
+            _selected.add(i);
+          }
+        }
+      }
+    });
+  }
+
+  void _finishDrag() {
+    setState(() => _currentDragPos = null);
+    if (_selected.length >= 4) {
+      widget.onCompleted(List<int>.from(_selected));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        SizedBox(
-          width: 210,
-          height: 210,
-          child: GridView.builder(
-            physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3),
-            itemCount: 9,
-            itemBuilder: (_, idx) {
-              final active = _selected.contains(idx);
-              return GestureDetector(
-                onTap: () {
-                  if (!active) {
-                    setState(() => _selected.add(idx));
-                  }
+        GestureDetector(
+          onPanStart: (d) {
+            _selected.clear();
+            _handleTouch(d.localPosition);
+          },
+          onPanUpdate: (d) => _handleTouch(d.localPosition),
+          onPanEnd: (_) => _finishDrag(),
+          child: SizedBox(
+            width: _boxSize,
+            height: _boxSize,
+            child: CustomPaint(
+              painter: _PatternLinePainter(
+                selected: _selected,
+                currentPos: _currentDragPos,
+                centerOfNode: _centerOfNode,
+              ),
+              child: GridView.builder(
+                physics: const NeverScrollableScrollPhysics(),
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 3),
+                itemCount: 9,
+                itemBuilder: (_, idx) {
+                  final active = _selected.contains(idx);
+                  return Center(
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 120),
+                      width: active ? 46 : 38,
+                      height: active ? 46 : 38,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: active ? const Color(0xFF38BDF8).withOpacity(0.25) : const Color(0xFF0A141E),
+                        border: Border.all(
+                          color: active ? const Color(0xFFFBBF24) : Colors.white38,
+                          width: active ? 2.5 : 1.8,
+                        ),
+                      ),
+                      child: Center(
+                        child: Container(
+                          width: active ? 16 : 10,
+                          height: active ? 16 : 10,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: active ? const Color(0xFFFBBF24) : Colors.white54,
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
                 },
-                child: Container(
-                  margin: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: active ? const Color(0xFF38BDF8) : const Color(0xFF0A141E),
-                    border: Border.all(color: active ? const Color(0xFFFBBF24) : Colors.white38, width: 2),
-                  ),
-                  child: Center(
-                    child: active
-                        ? Text('${_selected.indexOf(idx) + 1}', style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.black))
-                        : const Icon(Icons.circle, size: 10, color: Colors.white54),
-                  ),
-                ),
-              );
-            },
+              ),
+            ),
           ),
         ),
+        const SizedBox(height: 6),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            TextButton(onPressed: () => setState(() => _selected.clear()), child: const Text('مسح النمط')),
-            const SizedBox(width: 12),
+            TextButton.icon(
+              onPressed: () => setState(() {
+                _selected.clear();
+                _currentDragPos = null;
+              }),
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('مسح النمط'),
+            ),
+            const SizedBox(width: 10),
             ElevatedButton(
               onPressed: _selected.length >= 4 ? () => widget.onCompleted(List<int>.from(_selected)) : null,
               child: const Text('تأكيد النمط'),
@@ -618,6 +677,37 @@ class _PatternLockGridState extends State<PatternLockGrid> {
       ],
     );
   }
+}
+
+class _PatternLinePainter extends CustomPainter {
+  final List<int> selected;
+  final Offset? currentPos;
+  final Offset Function(int) centerOfNode;
+
+  _PatternLinePainter({
+    required this.selected,
+    required this.currentPos,
+    required this.centerOfNode,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (selected.isEmpty) return;
+    final paint = Paint()
+      ..color = const Color(0xFF38BDF8)
+      ..strokeWidth = 4.0
+      ..strokeCap = StrokeCap.round;
+
+    for (int i = 0; i < selected.length - 1; i++) {
+      canvas.drawLine(centerOfNode(selected[i]), centerOfNode(selected[i + 1]), paint);
+    }
+    if (currentPos != null) {
+      canvas.drawLine(centerOfNode(selected.last), currentPos!, paint..color = const Color(0xFFFBBF24));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _PatternLinePainter oldDelegate) => true;
 }
 
 class MainWorkspaceHub extends StatefulWidget {
@@ -636,9 +726,17 @@ class MainWorkspaceHub extends StatefulWidget {
 
 class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
   int _refreshSeed = 0;
+  bool _civilConnected = false;
 
   bool get isAdmin => widget.currentUser['role_level'] == 'admin';
   bool get canAdd => (widget.currentUser['can_add'] as int? ?? 1) == 1;
+  bool get canCivil => (widget.currentUser['can_civil_lookup'] as int? ?? 1) == 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _civilConnected = ArchiveDbService.instance.civilDb != null && ArchiveDbService.instance.civilDb!.isOpen;
+  }
 
   Future<bool> _confirmExitApp() async {
     final res = await showDialog<bool>(
@@ -658,10 +756,7 @@ class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
         ),
         content: const Text('هل تريد الخروج من التطبيق؟'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('لا (بقاء)'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لا (بقاء)')),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(ctx, true),
@@ -671,6 +766,166 @@ class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
       ),
     );
     return res ?? false;
+  }
+
+  Future<void> _connectCivilFromHome() async {
+    _ignoreNextLifecycleLock = true;
+    final res = await FilePicker.platform.pickFiles(type: FileType.any);
+    if (res == null || res.files.single.path == null) {
+      _ignoreNextLifecycleLock = false;
+      return;
+    }
+    final result = await ArchiveDbService.instance.connectCivilRegistry(res.files.single.path!);
+    if (!mounted) return;
+    final ok = result['ok'] == true;
+    setState(() => _civilConnected = ok);
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF132638),
+        title: Row(
+          children: [
+            Icon(ok ? Icons.check_circle : Icons.error, color: ok ? const Color(0xFF22C55E) : Colors.redAccent),
+            const SizedBox(width: 8),
+            Text(ok ? 'تم الربط بنجاح' : 'فشل ربط السجل المدني', style: const TextStyle(fontSize: 16)),
+          ],
+        ),
+        content: Text(result['message'].toString()),
+        actions: [ElevatedButton(onPressed: () => Navigator.pop(ctx), child: const Text('موافق'))],
+      ),
+    );
+  }
+
+  Future<void> _importOfficersFromHome() async {
+    _ignoreNextLifecycleLock = true;
+    final pick = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['xlsx', 'xls']);
+    if (pick == null || pick.files.single.path == null) {
+      _ignoreNextLifecycleLock = false;
+      return;
+    }
+    final res = await ArchiveDbService.instance.importOfficersExcel(pick.files.single.path!);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        backgroundColor: res['ok'] == true ? const Color(0xFF16A34A) : Colors.redAccent,
+        content: Text(res['message'].toString()),
+      ),
+    );
+  }
+
+  Future<void> _backupRestoreFromHome() async {
+    final dRows = await ArchiveDbService.instance.db!.query('departments', orderBy: 'id ASC');
+    final depts = ['جميع الأقسام', ...dRows.map((e) => e['name'].toString())];
+    String chosenDept = isAdmin ? 'جميع الأقسام' : widget.activeDepartment;
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: const Color(0xFF132638),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('النسخ الاحتياطي والاستعادة الذكية (ZIP)', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: Color(0xFF38BDF8))),
+              const SizedBox(height: 12),
+              if (isAdmin)
+                DropdownButtonFormField<String>(
+                  value: chosenDept,
+                  decoration: const InputDecoration(labelText: 'نطاق النسخة الاحتياطية', border: OutlineInputBorder()),
+                  items: depts.map((d) => DropdownMenuItem(value: d, child: Text(d))).toList(),
+                  onChanged: (v) => setSt(() => chosenDept = v ?? 'جميع الأقسام'),
+                ),
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  _ignoreNextLifecycleLock = true;
+                  final zipPath = await ArchiveDbService.instance.exportBackupZip(specificDepartment: chosenDept);
+                  await ArchiveDbService.instance.logAudit(widget.currentUser['username'], widget.activeDepartment, 'نسخ احتياطي', chosenDept);
+                  await Share.shareXFiles([XFile(zipPath)], text: 'نسخة احتياطية مشفرة - $chosenDept');
+                },
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0284C7), foregroundColor: Colors.white),
+                icon: const Icon(Icons.archive),
+                label: const Text('تصدير ومشاركة نسخة احتياطية مضغوطة'),
+              ),
+              const SizedBox(height: 10),
+              ElevatedButton.icon(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  _ignoreNextLifecycleLock = true;
+                  final pick = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
+                  if (pick == null || pick.files.single.path == null) {
+                    _ignoreNextLifecycleLock = false;
+                    return;
+                  }
+                  final msg = await ArchiveDbService.instance.restoreBackupZip(pick.files.single.path!);
+                  if (!mounted) return;
+                  setState(() => _refreshSeed++);
+                  ScaffoldMessenger.of(context).showSnackBar(SnackBar(backgroundColor: const Color(0xFF16A34A), content: Text(msg)));
+                },
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+                icon: const Icon(Icons.unarchive),
+                label: const Text('استعادة / دمج نسخة احتياطية من ملف ZIP'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _securityPrefsFromHome() async {
+    final uname = widget.currentUser['username'].toString();
+    bool bio = (widget.currentUser['biometric_enabled'] as int? ?? 0) == 1;
+    List<int> newPattern = [];
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => AlertDialog(
+          backgroundColor: const Color(0xFF132638),
+          title: const Text('إعدادات البصمة وقفل النمط', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 16)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SwitchListTile(
+                  value: bio,
+                  title: const Text('تفعيل الدخول ببصمة الإصبع'),
+                  onChanged: (v) => setSt(() => bio = v),
+                ),
+                const Divider(),
+                const Text('اسحب بإصبعك لرسم نمط الدخول الجديد (4 نقاط على الأقل):', style: TextStyle(fontSize: 12.5, color: Colors.white70)),
+                const SizedBox(height: 8),
+                PatternLockGrid(onCompleted: (pts) {
+                  setSt(() => newPattern = pts);
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم التقاط النمط الجديد؛ اضغط حفظ الإعدادات')));
+                }),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            ElevatedButton(
+              onPressed: () async {
+                final upd = <String, dynamic>{'biometric_enabled': bio ? 1 : 0};
+                if (newPattern.length >= 4) {
+                  upd['pattern_hash'] = sha256Text(newPattern.join('-'));
+                }
+                await ArchiveDbService.instance.db!.update('users', upd, where: 'username = ?', whereArgs: [uname]);
+                widget.currentUser['biometric_enabled'] = bio ? 1 : 0;
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (!mounted) return;
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(backgroundColor: Color(0xFF16A34A), content: Text('تم حفظ إعدادات الأمان والنمط بنجاح')));
+              },
+              child: const Text('حفظ الإعدادات'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -690,6 +945,18 @@ class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
         currentDepartment: widget.activeDepartment,
         isAdmin: isAdmin,
         username: widget.currentUser['username'].toString(),
+        canCivil: canCivil,
+        civilConnected: _civilConnected,
+        onConnectCivilPressed: _connectCivilFromHome,
+        onImportOfficersPressed: _importOfficersFromHome,
+        onBackupPressed: _backupRestoreFromHome,
+        onSecurityPrefsPressed: _securityPrefsFromHome,
+        onOpenAdminCenterPressed: isAdmin
+            ? () async {
+                await Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminControlCenterPage()));
+                if (mounted) setState(() => _refreshSeed++);
+              }
+            : null,
         onOpenArchiveList: () async {
           await Navigator.push(
             context,
