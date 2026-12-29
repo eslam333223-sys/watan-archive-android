@@ -377,6 +377,126 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
     }
     await Share.share(sb.toString());
   }
+  Future<void> _showQuickInquiryDialog() async {
+    final qCtrl = TextEditingController();
+    List<Map<String, dynamic>> civilRes = [];
+    List<Map<String, dynamic>> caseRes = [];
+    bool loading = false;
+    bool searched = false;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSt) => AlertDialog(
+          backgroundColor: const Color(0xFF132638),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: Color(0xFFD4AF37), width: 1.2),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.manage_search, color: Color(0xFFFBBF24)),
+              SizedBox(width: 8),
+              Text('استعلام سريع وموحد', style: TextStyle(fontSize: 16, color: Color(0xFFFBBF24), fontWeight: FontWeight.bold)),
+            ],
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: qCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'رقم الهوية أو الاسم أو رقم الاستدلال',
+                            border: OutlineInputBorder(),
+                          ),
+                          onSubmitted: (_) async {
+                            if (qCtrl.text.trim().isEmpty) return;
+                            setSt(() => loading = true);
+                            final res = await ArchiveDbService.instance.unifiedQuickInquiry(qCtrl.text);
+                            setSt(() {
+                              civilRes = List<Map<String, dynamic>>.from(res['civil']);
+                              caseRes = List<Map<String, dynamic>>.from(res['cases']);
+                              loading = false;
+                              searched = true;
+                            });
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      IconButton.filled(
+                        style: IconButton.styleFrom(backgroundColor: const Color(0xFF0284C7)),
+                        icon: loading
+                            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.search, color: Colors.white),
+                        onPressed: () async {
+                          if (qCtrl.text.trim().isEmpty) return;
+                          setSt(() => loading = true);
+                          final res = await ArchiveDbService.instance.unifiedQuickInquiry(qCtrl.text);
+                          setSt(() {
+                            civilRes = List<Map<String, dynamic>>.from(res['civil']);
+                            caseRes = List<Map<String, dynamic>>.from(res['cases']);
+                            loading = false;
+                            searched = true;
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                  if (searched) ...[
+                    const SizedBox(height: 12),
+                    Text('نتائج القضايا والأرشيف (${caseRes.length}):', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF38BDF8), fontSize: 13)),
+                    if (caseRes.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 4),
+                        child: Text('لا توجد قضايا مطابقة في الأرشيف.', style: TextStyle(fontSize: 12, color: Colors.white54)),
+                      )
+                    else
+                      ...caseRes.map((c) => Card(
+                            color: const Color(0xFF0A141E),
+                            child: ListTile(
+                              dense: true,
+                              title: Text('استدلال ${c['signal_number']} | ${c['subject']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFFFBBF24))),
+                              subtitle: Text(
+                                'القسم: ${c['department']} | الحالة: ${c['status']}${c['_matched_person'] != null ? '\nالمرتبط: ${c['_matched_person']}' : ''}',
+                                style: const TextStyle(fontSize: 11.5),
+                              ),
+                            ),
+                          )),
+                    const Divider(),
+                    Text('نتائج السجل المدني (${civilRes.length}):', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF22C55E), fontSize: 13)),
+                    if (civilRes.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 4),
+                        child: Text('لا توجد نتائج في السجل المدني.', style: TextStyle(fontSize: 12, color: Colors.white54)),
+                      )
+                    else
+                      ...civilRes.map((pItem) => Card(
+                            color: const Color(0xFF0A141E),
+                            child: ListTile(
+                              dense: true,
+                              title: Text(pItem['full_name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFF22C55E))),
+                              subtitle: Text('هوية: ${pItem['id']} | ${pItem['governorate']} | الأم: ${pItem['mother_name']} | جوال: ${pItem['mobile']}', style: const TextStyle(fontSize: 11)),
+                            ),
+                          )),
+                  ],
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+          ],
+        ),
+      ),
+    );
+  }
 
   Color _statusColor(String st) {
     switch (st) {
@@ -419,6 +539,12 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
             : const Icon(Icons.shield, color: Color(0xFFFBBF24)),
         title: const Text('الإحصائيات الشاملة والتصنيفات', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
         actions: [
+          IconButton(
+            tooltip: 'استعلام سريع (هوية / اسم / رقم استدلال)',
+            icon: const Icon(Icons.manage_search, color: Color(0xFFFBBF24), size: 26),
+            onPressed: _showQuickInquiryDialog,
+          ),
+
           IconButton(
             tooltip: 'تحديث الإحصائيات',
             icon: const Icon(Icons.refresh, color: Color(0xFF38BDF8)),
@@ -1357,7 +1483,8 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                           child: ListTile(
                             leading: const Icon(Icons.military_tech, color: Color(0xFFFBBF24)),
                             title: Text(of['full_name'].toString()),
-                            subtitle: Text('رقم الهوية: ${of['officer_id']}'),
+                            subtitle: Text('هوية: ${of['officer_id']} | مكان العمل: ${of['workplace'] ?? '-'}'),
+
                             trailing: IconButton(
                               icon: const Icon(Icons.delete, color: Colors.redAccent),
                               onPressed: () async {
