@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:archive/archive_io.dart';
+import 'package:excel/excel.dart' as xl;
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -86,7 +87,6 @@ const List<String> kDefaultDepartments = [
   'قسم بيت حانون',
 ];
 
-/// الورقة 13: حالات الإجراء / الإغلاق السبعة الموحدة
 const List<String> kSignalActionStatuses = [
   'قيد العمل',
   'منجز',
@@ -97,7 +97,6 @@ const List<String> kSignalActionStatuses = [
   'خارج الاختصاص',
 ];
 
-/// الحالات التي تعتبر منتهية ولا يدخل صاحبها في تنبيه التأخير (72 ساعة)
 const List<String> kClosedActionStatuses = [
   'منجز',
   'تنازل',
@@ -106,7 +105,19 @@ const List<String> kClosedActionStatuses = [
   'خارج الاختصاص',
 ];
 
-/// التصنيفات الرئيسية الـ 12 وبنودها الفرعية المتاحة في جميع الأقسام
+const List<String> kExhibitTypes = [
+  'لا يوجد مبرزات',
+  'جوالات مسروقة / مضبوطة',
+  'أسلحة وذخائر مضبوطة',
+  'أموال مضبوطة',
+  'مركبات مسروقة / مضبوطة',
+  'دراجات مسروقة / مضبوطة',
+  'أجهزة كهربائية وإلكترونية',
+  'مواد مخدرة وممنوعات',
+  'مستندات وأوراق رسمية',
+  'مبرزات ومضبوطات أخرى',
+];
+
 const Map<String, List<String>> kDefaultClassifications = {
   'الجرائم المتعلقة بالأموال': [
     'سرقة المساكن',
@@ -323,6 +334,7 @@ class ArchiveDbService {
   String rootDir = '/storage/emulated/0/WatanArchive';
   String dbPath = '';
   String civilDbPath = '';
+  int civilUsersCount = 0;
 
   String get filesRootDir => p.join(rootDir, 'Archive_Files');
 
@@ -333,7 +345,7 @@ class ArchiveDbService {
     dbPath = p.join(rootDir, 'watan_archive.db');
     db = await openDatabase(
       dbPath,
-      version: 2,
+      version: 3,
       onCreate: (database, version) async {
         await _createAllTables(database);
         await _seedInitialData(database);
@@ -342,8 +354,12 @@ class ArchiveDbService {
         if (oldVersion < 2) {
           await _upgradeToV2(database);
         }
+        if (oldVersion < 3) {
+          await _upgradeToV3(database);
+        }
       },
     );
+    await autoDiscoverAndConnectCivilRegistry();
   }
 
   Future<void> _createAllTables(Database database) async {
@@ -387,6 +403,14 @@ class ArchiveDbService {
     ''');
 
     await database.execute('''
+      CREATE TABLE officers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        officer_id TEXT UNIQUE NOT NULL,
+        full_name TEXT NOT NULL
+      )
+    ''');
+
+    await database.execute('''
       CREATE TABLE users (
         username TEXT PRIMARY KEY,
         display_name TEXT NOT NULL,
@@ -419,6 +443,12 @@ class ArchiveDbService {
         subject TEXT NOT NULL,
         status TEXT NOT NULL,
         status_updated_at TEXT DEFAULT '',
+        assignment_date TEXT DEFAULT '',
+        incident_date TEXT DEFAULT '',
+        incident_location TEXT DEFAULT '',
+        attached_exhibits TEXT DEFAULT '',
+        assigned_officer_name TEXT DEFAULT '',
+        assigned_officer_id TEXT DEFAULT '',
         due_date TEXT NOT NULL,
         notes TEXT DEFAULT '',
         folder_path TEXT NOT NULL,
@@ -510,58 +540,88 @@ class ArchiveDbService {
       'can_civil_lookup': 1,
     }, conflictAlgorithm: ConflictAlgorithm.ignore);
   }
-
   Future<void> _upgradeToV2(Database database) async {
-    await database.execute('''
-      CREATE TABLE IF NOT EXISTS main_categories (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT UNIQUE NOT NULL
-      )
-    ''');
-    await database.execute('''
-      CREATE TABLE IF NOT EXISTS sub_categories (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        main_category TEXT NOT NULL,
-        sub_name TEXT NOT NULL,
-        UNIQUE(main_category, sub_name)
-      )
-    ''');
-    await database.execute('''
-      CREATE TABLE IF NOT EXISTS signal_status_history (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        signal_uid TEXT NOT NULL,
-        status_name TEXT NOT NULL,
-        action_time TEXT NOT NULL,
-        performed_by TEXT NOT NULL,
-        notes TEXT DEFAULT ''
-      )
-    ''');
-
-    try {
-      await database.execute("ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1");
-    } catch (_) {}
-    try {
-      await database.execute("ALTER TABLE signals ADD COLUMN main_category TEXT DEFAULT ''");
-    } catch (_) {}
-    try {
-      await database.execute("ALTER TABLE signals ADD COLUMN sub_category TEXT DEFAULT ''");
-    } catch (_) {}
-    try {
-      await database.execute("ALTER TABLE signals ADD COLUMN status_updated_at TEXT DEFAULT ''");
-    } catch (_) {}
-
-    await database.execute("UPDATE signals SET status = 'منجز' WHERE status = 'منجز ومغلق'");
-    await database.execute("UPDATE signals SET status = 'قيد العمل' WHERE status = 'عالق / متأخر'");
-
+    await database.execute('CREATE TABLE IF NOT EXISTS main_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL)');
+    await database.execute('CREATE TABLE IF NOT EXISTS sub_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, main_category TEXT NOT NULL, sub_name TEXT NOT NULL, UNIQUE(main_category, sub_name))');
+    await database.execute('CREATE TABLE IF NOT EXISTS signal_status_history (id INTEGER PRIMARY KEY AUTOINCREMENT, signal_uid TEXT NOT NULL, status_name TEXT NOT NULL, action_time TEXT NOT NULL, performed_by TEXT NOT NULL, notes DEFAULT \'\')');
+    try { await database.execute("ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN main_category TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN sub_category TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN status_updated_at TEXT DEFAULT ''"); } catch (_) {}
     for (final entry in kDefaultClassifications.entries) {
       await database.insert('main_categories', {'name': entry.key}, conflictAlgorithm: ConflictAlgorithm.ignore);
       for (final sub in entry.value) {
-        await database.insert(
-          'sub_categories',
-          {'main_category': entry.key, 'sub_name': sub},
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
+        await database.insert('sub_categories', {'main_category': entry.key, 'sub_name': sub}, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
+    }
+  }
+
+  Future<void> _upgradeToV3(Database database) async {
+    await database.execute('''
+      CREATE TABLE IF NOT EXISTS officers (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        officer_id TEXT UNIQUE NOT NULL,
+        full_name TEXT NOT NULL
+      )
+    ''');
+    try { await database.execute("ALTER TABLE signals ADD COLUMN assignment_date TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN incident_date TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN incident_location TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN attached_exhibits TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN assigned_officer_name TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN assigned_officer_id TEXT DEFAULT ''"); } catch (_) {}
+  }
+
+  /// استيراد ملف إكسل (بيانات الضباط): يحتوي على رقم الهوية والاسم الرباعي
+  Future<Map<String, dynamic>> importOfficersExcel(String excelPath) async {
+    try {
+      final bytes = await File(excelPath).readAsBytes();
+      final excel = xl.Excel.decodeBytes(bytes);
+      if (excel.tables.isEmpty) {
+        return {'ok': false, 'message': 'ملف الإكسل فارغ ولا يحتوي على أي أوراق عمل!'};
+      }
+
+      final sheet = excel.tables[excel.tables.keys.first]!;
+      int imported = 0;
+
+      await db!.transaction((txn) async {
+        for (int r = 0; r < sheet.maxRows; r++) {
+          final row = sheet.row(r);
+          if (row.length < 2) continue;
+          final c0 = (row[0]?.value ?? '').toString().trim();
+          final c1 = (row[1]?.value ?? '').toString().trim();
+          if (c0.isEmpty || c1.isEmpty) continue;
+
+          String officerId = '';
+          String fullName = '';
+          if (RegExp(r'^\d{5,}$').hasMatch(c0)) {
+            officerId = c0;
+            fullName = c1;
+          } else if (RegExp(r'^\d{5,}$').hasMatch(c1)) {
+            officerId = c1;
+            fullName = c0;
+          } else {
+            continue;
+          }
+
+          await txn.insert(
+            'officers',
+            {'officer_id': officerId, 'full_name': fullName},
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          imported++;
+        }
+      });
+
+      if (imported == 0) {
+        return {
+          'ok': false,
+          'message': 'لم يتم العثور على بيانات ضباط صالحة! تأكد أن العمود الأول يحتوي رقم الهوية والثاني الاسم الرباعي.',
+        };
+      }
+      return {'ok': true, 'message': 'تم ربط واستيراد ($imported) ضابط بنجاح من ملف بيانات الضباط!'};
+    } catch (e) {
+      return {'ok': false, 'message': 'فشل قراءة ملف الإكسل: $e'};
     }
   }
 
@@ -608,17 +668,80 @@ class ArchiveDbService {
     return targetDir;
   }
 
-  Future<bool> connectCivilRegistry(String path) async {
+  /// البحث التلقائي الذكي عن قاعدة السجل المدني (aids.db) في أي مجلد في الجهاز
+  Future<Map<String, dynamic>> autoDiscoverAndConnectCivilRegistry() async {
+    final savedPointer = File(p.join(rootDir, 'civil_db_path.txt'));
+    final candidatePaths = <String>[];
+
+    if (await savedPointer.exists()) {
+      final pStr = (await savedPointer.readAsString()).trim();
+      if (pStr.isNotEmpty) candidatePaths.add(pStr);
+    }
+
+    candidatePaths.add(p.join(rootDir, 'aids.db'));
+    candidatePaths.add('/storage/emulated/0/aids.db');
+    candidatePaths.add('/storage/emulated/0/Download/aids.db');
+    candidatePaths.add('/storage/emulated/0/Downloads/aids.db');
+    candidatePaths.add('/storage/emulated/0/Documents/aids.db');
+
+    for (final cPath in candidatePaths) {
+      if (await File(cPath).exists()) {
+        final res = await connectCivilRegistry(cPath);
+        if (res['ok'] == true) return res;
+      }
+    }
+
+    final scanDirs = [
+      Directory('/storage/emulated/0'),
+      Directory('/storage/emulated/0/Download'),
+      Directory('/storage/emulated/0/Documents'),
+      Directory(rootDir),
+    ];
+
+    for (final dir in scanDirs) {
+      try {
+        if (!await dir.exists()) continue;
+        await for (final entity in dir.list(recursive: false, followLinks: false)) {
+          if (entity is File && entity.path.toLowerCase().endsWith('.db')) {
+            if (p.basename(entity.path) == 'watan_archive.db') continue;
+            final res = await connectCivilRegistry(entity.path);
+            if (res['ok'] == true) return res;
+          } else if (entity is Directory && !entity.path.contains('/Android')) {
+            try {
+              await for (final sub in entity.list(recursive: false, followLinks: false)) {
+                if (sub is File && sub.path.toLowerCase().endsWith('.db')) {
+                  if (p.basename(sub.path) == 'watan_archive.db') continue;
+                  final res = await connectCivilRegistry(sub.path);
+                  if (res['ok'] == true) return res;
+                }
+              }
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    return {'ok': false, 'message': 'لم يتم العثور على قاعدة السجل المدني تلقائياً؛ اخترها يدوياً.'};
+  }
+
+  /// ربط قاعدة السجل المدني (aids.db) بوضع القراءة فقط وإرجاع رسالة تفصيلية بالنجاح أو سبب الفشل
+  Future<Map<String, dynamic>> connectCivilRegistry(String path) async {
     try {
       final f = File(path);
-      if (!await f.exists() || await f.length() < 1024 * 1024) return false;
+      if (!await f.exists()) {
+        return {'ok': false, 'message': 'الملف غير موجود في المسار: $path'};
+      }
+      final fileSize = await f.length();
+      if (fileSize < 1024 * 50) {
+        return {'ok': false, 'message': 'حجم الملف صغير جداً (${fileSize} بايت) وليس قاعدة سجل مدني صالحة!'};
+      }
 
       final raf = await f.open(mode: FileMode.read);
       final header = await raf.read(16);
       await raf.close();
       final headerStr = String.fromCharCodes(header);
       if (!headerStr.startsWith('SQLite format 3')) {
-        return false;
+        return {'ok': false, 'message': 'الملف المختار ليس قاعدة بيانات SQLite صالحة!'};
       }
 
       if (civilDb != null && civilDb!.isOpen) {
@@ -630,13 +753,25 @@ class ArchiveDbService {
       final check = await test.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='users'");
       if (check.isEmpty) {
         await test.close();
-        return false;
+        return {'ok': false, 'message': 'قاعدة البيانات لا تحتوي على جدول (users) الخاص بالسجل المدني!'};
       }
+
+      final countRes = await test.rawQuery('SELECT COUNT(*) as cnt FROM users');
+      final totalRows = (countRes.first['cnt'] as int?) ?? 0;
+
       civilDb = test;
       civilDbPath = path;
-      return true;
-    } catch (_) {
-      return false;
+      civilUsersCount = totalRows;
+
+      final savedPointer = File(p.join(rootDir, 'civil_db_path.txt'));
+      await savedPointer.writeAsString(path);
+
+      return {
+        'ok': true,
+        'message': 'تم ربط قاعدة السجل المدني بنجاح! (عدد السجلات: $totalRows مواطن)\nالمسار: ${p.basename(path)}',
+      };
+    } catch (e) {
+      return {'ok': false, 'message': 'فشل ربط السجل المدني: $e'};
     }
   }
 
@@ -651,6 +786,9 @@ class ArchiveDbService {
 
   Future<List<Map<String, dynamic>>> searchPersonsInCivilRegistry(String queryInput) async {
     final q = queryInput.trim();
+    if (civilDb == null || !civilDb!.isOpen) {
+      await autoDiscoverAndConnectCivilRegistry();
+    }
     if (civilDb == null || !civilDb!.isOpen || q.isEmpty) return [];
 
     try {
@@ -722,11 +860,6 @@ class ArchiveDbService {
       'mother_name': (r['CI_MOTHER_ARB'] ?? '').toString(),
       'mobile': mobile,
     };
-  }
-
-  Future<Map<String, dynamic>?> lookupPersonInCivilRegistry(String idNum) async {
-    final list = await searchPersonsInCivilRegistry(idNum);
-    return list.isNotEmpty ? list.first : null;
   }
 
   Future<String> exportBackupZip({String? specificDepartment}) async {
