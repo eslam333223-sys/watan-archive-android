@@ -17,19 +17,34 @@ class ReportsAndStatsPage extends StatefulWidget {
   final String currentDepartment;
   final bool isAdmin;
   final String username;
+  final bool canCivil;
+  final bool civilConnected;
   final VoidCallback? onOpenArchiveList;
   final VoidCallback? onNewCasePressed;
   final VoidCallback? onLogoutPressed;
+  final VoidCallback? onConnectCivilPressed;
+  final VoidCallback? onImportOfficersPressed;
+  final VoidCallback? onBackupPressed;
+  final VoidCallback? onSecurityPrefsPressed;
+  final VoidCallback? onOpenAdminCenterPressed;
 
   const ReportsAndStatsPage({
     super.key,
     required this.currentDepartment,
     required this.isAdmin,
     required this.username,
+    this.canCivil = true,
+    this.civilConnected = false,
     this.onOpenArchiveList,
     this.onNewCasePressed,
     this.onLogoutPressed,
+    this.onConnectCivilPressed,
+    this.onImportOfficersPressed,
+    this.onBackupPressed,
+    this.onSecurityPrefsPressed,
+    this.onOpenAdminCenterPressed,
   });
+
 
   @override
   State<ReportsAndStatsPage> createState() => _ReportsAndStatsPageState();
@@ -537,32 +552,104 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
                 onPressed: () => Navigator.pop(context),
               )
             : const Icon(Icons.shield, color: Color(0xFFFBBF24)),
-        title: const Text('الإحصائيات الشاملة والتصنيفات', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+        titleSpacing: 0,
+        title: const Text(
+          'الإحصائيات الشاملة',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
+          maxLines: 1,
+          overflow: TextOverflow.visible,
+        ),
         actions: [
           IconButton(
             tooltip: 'استعلام سريع (هوية / اسم / رقم استدلال)',
-            icon: const Icon(Icons.manage_search, color: Color(0xFFFBBF24), size: 26),
+            icon: const Icon(Icons.manage_search, color: Color(0xFFFBBF24), size: 25),
             onPressed: _showQuickInquiryDialog,
           ),
-
           IconButton(
             tooltip: 'تحديث الإحصائيات',
-            icon: const Icon(Icons.refresh, color: Color(0xFF38BDF8)),
+            icon: const Icon(Icons.refresh, color: Color(0xFF38BDF8), size: 23),
             onPressed: _loadReportData,
           ),
-          IconButton(
-            tooltip: 'مشاركة الإحصائية نصياً',
-            icon: const Icon(Icons.share, color: Color(0xFF22C55E)),
-            onPressed: _shareSummaryText,
+          PopupMenuButton<String>(
+            tooltip: 'الإدارة والإعدادات والصلاحيات',
+            icon: const Icon(Icons.more_vert, color: Color(0xFFFBBF24)),
+            color: const Color(0xFF132638),
+            onSelected: (v) {
+              if (v == 'civil' && widget.onConnectCivilPressed != null) widget.onConnectCivilPressed!();
+              if (v == 'officers' && widget.onImportOfficersPressed != null) widget.onImportOfficersPressed!();
+              if (v == 'backup' && widget.onBackupPressed != null) widget.onBackupPressed!();
+              if (v == 'security' && widget.onSecurityPrefsPressed != null) widget.onSecurityPrefsPressed!();
+              if (v == 'admin' && widget.onOpenAdminCenterPressed != null) widget.onOpenAdminCenterPressed!();
+              if (v == 'logout' && widget.onLogoutPressed != null) widget.onLogoutPressed!();
+            },
+            itemBuilder: (_) => [
+              if (widget.canCivil)
+                PopupMenuItem(
+                  value: 'civil',
+                  child: Row(
+                    children: [
+                      Icon(Icons.storage, color: widget.civilConnected ? const Color(0xFF22C55E) : Colors.orangeAccent, size: 20),
+                      const SizedBox(width: 10),
+                      const Text('ربط السجل المدني (aids.db)', style: TextStyle(fontSize: 13)),
+                    ],
+                  ),
+                ),
+              const PopupMenuItem(
+                value: 'officers',
+                child: Row(
+                  children: [
+                    Icon(Icons.military_tech, color: Color(0xFFFBBF24), size: 20),
+                    SizedBox(width: 10),
+                    Text('ربط مستند إكسل (بيانات الضباط)', style: TextStyle(fontSize: 13)),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'backup',
+                child: Row(
+                  children: [
+                    Icon(Icons.archive, color: Color(0xFF38BDF8), size: 20),
+                    SizedBox(width: 10),
+                    Text('النسخ الاحتياطي والاستعادة (ZIP)', style: TextStyle(fontSize: 13)),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'security',
+                child: Row(
+                  children: [
+                    Icon(Icons.fingerprint, color: Color(0xFF22C55E), size: 20),
+                    SizedBox(width: 10),
+                    Text('إعدادات البصمة وقفل النمط', style: TextStyle(fontSize: 13)),
+                  ],
+                ),
+              ),
+              if (widget.isAdmin)
+                const PopupMenuItem(
+                  value: 'admin',
+                  child: Row(
+                    children: [
+                      Icon(Icons.admin_panel_settings, color: Color(0xFFFBBF24), size: 20),
+                      SizedBox(width: 10),
+                      Text('مركز تحكم المدير العام والضباط', style: TextStyle(fontSize: 13)),
+                    ],
+                  ),
+                ),
+              const PopupMenuItem(
+                value: 'logout',
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_outline, color: Colors.redAccent, size: 20),
+                    SizedBox(width: 10),
+                    Text('تسجيل الخروج وقفل التطبيق', style: TextStyle(fontSize: 13, color: Colors.redAccent)),
+                  ],
+                ),
+              ),
+            ],
           ),
-          if (widget.onLogoutPressed != null)
-            IconButton(
-              tooltip: 'قفل وتسجيل خروج',
-              icon: const Icon(Icons.lock_outline, color: Colors.redAccent),
-              onPressed: widget.onLogoutPressed,
-            ),
         ],
       ),
+
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : SingleChildScrollView(
