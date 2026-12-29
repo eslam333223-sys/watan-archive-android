@@ -929,7 +929,12 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
                     crossAxisSpacing: 8,
                     mainAxisSpacing: 8,
                     children: kSignalActionStatuses
-                        .map((st) => _statBox(st, '${_statusCounts[st] ?? 0}', _statusColor(st)))
+              .map((st) => InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => _showCasesByStatusDialog(st),
+                    child: _statBox(st, '${_statusCounts[st] ?? 0}', _statusColor(st)),
+                  ))
+
                         .toList(),
                   ),
                   const SizedBox(height: 14),
@@ -1083,6 +1088,77 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
         border: Border.all(color: const Color(0xFFD4AF37).withOpacity(0.6)),
       ),
       child: Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+    );
+  }
+  Future<void> _showCasesByStatusDialog(String statusName) async {
+    final db = ArchiveDbService.instance.db;
+    if (db == null) return;
+    final whereParts = <String>['status = ?'];
+    final args = <dynamic>[statusName];
+    if (!widget.isAdmin && widget.currentDepartment != 'المدير العام' && widget.currentDepartment != 'نائب المدير العام') {
+      whereParts.add('department = ?');
+      args.add(widget.currentDepartment);
+    }
+    final rows = await db.query(
+      'signals',
+      where: whereParts.join(' AND '),
+      whereArgs: args,
+      orderBy: 'created_at DESC',
+    );
+    if (!mounted) return;
+    final col = _statusColor(statusName);
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF132638),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: col, width: 1.3),
+        ),
+        title: Row(
+          children: [
+            Icon(Icons.folder_special, color: col),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'قضايا حالة: $statusName (${rows.length})',
+                style: TextStyle(fontSize: 15, color: col, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: rows.isEmpty
+              ? const Text('لا توجد قضايا مسجلة تحت هذه الحالة حالياً.', style: TextStyle(color: Colors.white70))
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: rows.length,
+                  itemBuilder: (_, idx) {
+                    final r = rows[idx];
+                    return Card(
+                      color: const Color(0xFF0A141E),
+                      margin: const EdgeInsets.only(bottom: 6),
+                      child: ListTile(
+                        dense: true,
+                        title: Text(
+                          'استدلال ${r['signal_number']} | ${r['subject']}',
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: Color(0xFFFBBF24)),
+                        ),
+                        subtitle: Text(
+                          'القسم: ${r['department']} | التصنيف: ${r['main_category']} - ${r['sub_category']}',
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إغلاق')),
+        ],
+      ),
     );
   }
 
@@ -1272,7 +1348,7 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
     bool cTrans = isEdit ? ((existingUser['can_transfer'] as int? ?? 1) == 1) : true;
     bool cRep = isEdit ? ((existingUser['can_reports'] as int? ?? 1) == 1) : true;
     bool cCiv = isEdit ? ((existingUser['can_civil_lookup'] as int? ?? 1) == 1) : true;
-
+    bool cClass = isEdit ? ((existingUser['can_classify'] as int? ?? 1) == 1) : true;
     await showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -1341,6 +1417,8 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                 CheckboxListTile(value: cTrans, title: const Text('تحويل بين الأقسام'), onChanged: (v) => setSt(() => cTrans = v ?? false)),
                 CheckboxListTile(value: cRep, title: const Text('إصدار تقارير'), onChanged: (v) => setSt(() => cRep = v ?? false)),
                 CheckboxListTile(value: cCiv, title: const Text('الربط بالسجل المدني'), onChanged: (v) => setSt(() => cCiv = v ?? false)),
+                CheckboxListTile(value: cClass, title: const Text('تفعيل التصنيفات (الرئيسي والفرعي)'), onChanged: (v) => setSt(() => cClass = v ?? false)),
+
               ],
             ),
           ),
@@ -1362,6 +1440,8 @@ class _AdminControlCenterPageState extends State<AdminControlCenterPage> {
                   'can_transfer': cTrans ? 1 : 0,
                   'can_reports': cRep ? 1 : 0,
                   'can_civil_lookup': cCiv ? 1 : 0,
+                  'can_classify': cClass ? 1 : 0,
+
                 };
                 if (pCtrl.text.isNotEmpty) {
                   data['password_hash'] = sha256Text(pCtrl.text);
