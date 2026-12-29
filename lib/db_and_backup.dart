@@ -86,32 +86,218 @@ const List<String> kDefaultDepartments = [
   'قسم بيت حانون',
 ];
 
-const List<String> kOperationsDefaultTasks = [
-  'مهمة عمل',
-  'بحث وتحري',
-  'اعتقال مطلوبين',
-  'متغيبين',
-  'موقوفين',
-  'استهدافات من العدو الاسرائيلي',
-  'شهداء',
-  'مصابين',
-  'حالات خطف',
-  'حالات اعتداء',
-  'جرائم قتل',
-  'جرائم انتحار',
-  'ايذاء النفس',
-  'جولات قسم التموين',
-  'جولات معارض الجوالات ومكاتب الصرافة',
+/// الورقة 13: حالات الإجراء / الإغلاق السبعة الموحدة
+const List<String> kSignalActionStatuses = [
+  'قيد العمل',
+  'منجز',
+  'حفظ مؤقت',
+  'تنازل',
+  'تعهد',
+  'نشاط منجز',
+  'خارج الاختصاص',
 ];
 
-const List<String> kGeneralDefaultTasks = [
-  'كتاب وارد',
-  'كتاب صادر',
-  'إشارة رسمية',
-  'تقرير ميداني',
-  'مذكرة داخلية',
-  'متابعة وتدقيق',
+/// الحالات التي تعتبر منتهية ولا يدخل صاحبها في تنبيه التأخير (72 ساعة)
+const List<String> kClosedActionStatuses = [
+  'منجز',
+  'تنازل',
+  'تعهد',
+  'نشاط منجز',
+  'خارج الاختصاص',
 ];
+
+/// التصنيفات الرئيسية الـ 12 وبنودها الفرعية المتاحة في جميع الأقسام
+const Map<String, List<String>> kDefaultClassifications = {
+  'الجرائم المتعلقة بالأموال': [
+    'سرقة المساكن',
+    'السطو على المساكن',
+    'سرقة المتاجر او المحلات التجارية',
+    'السطو على المتاجر او المحلات التجارية',
+    'سرقة مؤسسات أو السطو عليها',
+    'سرقة السيارات',
+    'سرقة دراجات نارية',
+    'سرقة جوالات',
+    'سرقة المعادن ثمينة',
+    'سرقة اجهزة إلكترونية',
+    'سرقة محلات الصرافة أو البنوك أو السطو عليها',
+    'السلب والنهب وإغتصاب المال بالإكراه بالطريق العام أو قطع الطرق',
+    'النشل',
+    'الشروع بالسرقة',
+    'الشروع بالسطو',
+    'الشروع بسلب أو نهب في الطريق العام',
+    'سرقات أخرى مرتكبة بظروف متعددة',
+    'حيازة أموال مسروقة أو استحصل عليها بصورة غير مشروعة',
+    'النصب والإحتيال',
+    'خيانة الأمانة أو سوء أو أسائة الأئتمان أو التبديد',
+    'ادعاء السحر والشعوذة',
+    'تزوير الأوراق والمستندات والوثائق الرسمية أو العرفية',
+    'تزييف المسكوكات النقدية أو تزوير وتقليد الأوراق المالية وتداولها وترويجها',
+    'اصدار أو تحرير شك بدون رصيد',
+    'جرائم أخرى متعلقة بالأموال',
+  ],
+  'جرائم ضد افراد الناس': [
+    'القتل العمد مع سبق الأصرار والترصد',
+    'القتل شبه العمد أو الضرب المفضي للموت',
+    'قتل الخطأ أو على وجه الخطأ',
+    'الشروع بالقتل العمد',
+    'القتل بالترك في الحوادث المرورية',
+    'جرائم الترك الغير مشروع',
+    'التهديد والتوعد',
+    'الابتزاز',
+    'الشروع بالانتحار "ايذاء النفس"',
+    'الإنتحار "المفضي للموت"',
+    'اللقيط أو اخفاء الولادة',
+    'الايذاء أو الإعتداء الشديد أو الجسيم المفضي إلى عاهة',
+    'الإيذاء الإعتيادي أو البسيط أو الخفيف أو الجروح أو الشج',
+    'خرق حرمة المنازل والتعدي والدخول فيها بصورة غير مشروعة أو لإرتكاب جريمة',
+    'خطف الذكور البالغين',
+    'خطف الأناث البالغات',
+    'خطف الأطفال أو القاصرين أو غير الباغين أو غير الراشدين',
+    'الشروع بالخطف',
+    'حجز حرية الأشخاص وأعتقالهم أو القبض عليهم أو حبسهم بصورة غير مشروعة',
+    'السب والشتم والذم والقدح والتحقير والتشهير والنيل من سمعة الأشخاص',
+    'انتحال شخصية مواطن',
+    'ايذاء الاخرين بالخطأ',
+    'ايذاء النفس بالخطأ',
+    'تسم غذائي',
+  ],
+  'الجرائم المضرة بالنظام العام': [
+    'نشر الأكاذيب بغرض التخويف "الاشاعات"',
+    'التجمهر الغير مشروع',
+    'الشغب',
+    'دخول عنوة بقصد وضع اليد وأبقائها',
+    'المشاجرة',
+    'الجرائم المتعلقة بالأديان والمقامات',
+    'تكدير صفو الطمأنينة العامة "إزعاج الناس"',
+    'جرائم المرتكبة ضد قانون المخدرات',
+    'استعمال المسكرات أو صناعتها أو جلبها أو حيازتها او ترويجها المخالف للشريعة الإسلامية أو القانون',
+    'مخالفة قانون أو نظام جوازات السفر والإقامة والاجانب',
+    'السفر عبر الانفاق لمصر',
+    'التسول',
+    'لعب القمار',
+    'مخالفة قانون أو نظام الأسلحة النارية والمتفجرات وما إليها',
+    'تداول عملات مزيفة أو مقلدة',
+    'التفجيرات الميدانية',
+    'التشيع',
+    'المكرهة العامة',
+    'الجرائم المرتكبة ضد قانون الأثار',
+    'الانحراف الفكري',
+    'جرائم أخرى ضد النظام العام',
+    'حيازة آلة حادة',
+  ],
+  'الجرائم التي تقع على الآداب العامة': [
+    'الاغتصاب الجنسي',
+    'الزنا',
+    'زنا المحارم',
+    'تحرش جنسي',
+    'تحرش جنسي محارم',
+    'السحاق',
+    'فعل قوم لوط',
+    'أعمال منافية للحياء',
+    'التلصص',
+    'التعاطي بالبغاء أو الدعارة',
+    'التوسط بالبغاء و التحريض على الفسق والفجور',
+    'الخلوة الغير مشروعة',
+    'الإجهاض أو المساعدة على الإجهاض',
+    'اشتباه اخلاقي',
+    'جرائم أخرى مخلة بالأداب العامة',
+  ],
+  'الجرائم الالكترونية': [
+    'ذم أو سب أو قدح أو تحقير أو تشهير عبر الجوال او الانترنت',
+    'سرقة أرصدة الكترونية',
+    'فحص جوالات',
+    'اختراق شبكات أو انظمة المعلومات',
+    'فحص حسابات الكترونية',
+    'تهديد ووعيد عبر الجوال او الانترنت',
+    'تحليل فيديو',
+    'تحليل صوت',
+    'متابعة سرقة اجهزة الكترونية',
+    'انتحال شخصية عبر الانترنت',
+    'تحريض عبر الانترنت على اعمال غير مشروعة',
+    'استقبال حوالات مالية مشبوهة أو بشكل مشبوه',
+    'مواد مخلة على الحاسوب',
+    'اختراق المواقع الالكترونية',
+    'انتحال شخصية عبر الجوال',
+    'نصب واحتيال وجرائم التعدى على الأموال بشكل الكتروني',
+    'مواد مخلة على الهاتف',
+    'معاكسة أو إزعاج مواطنين عبر الجوال او الانترنت',
+    'الابتزاز الكتروني',
+    'انتهاك حقوق ملكية وفكرية عبر الانترنت',
+    'تسول الكتروني',
+    'تزوير معلومات',
+    'التقاط أو نسخ أو نشر صور لشخص بطريقة غير مشروعة',
+    'فحص حاسوب',
+    'فحص أجهزة تكنولوجية أخرى',
+    'استقبال طرود بريدية غير مشروعة أو بشكل غير مشروع',
+    'مواد مخلة على حسابات الكترونية شخصية',
+    'سرقة الحسابات الالكترونية',
+    'سرقة المعلومات والبيانات الالكترونية',
+    'دخول حساب الكتروني بطريقة غير مشروعة',
+    'سرقة حسابات بطاقات ائتمان',
+  ],
+  'جرائم الإخلال بحقوق الأبوة والأبناء': [
+    'عقوق الوالدين',
+    'اهمال أحد الوالدين لأبنائه أو لأسرته',
+    'تشرد الابناء',
+    'الإخلال بحقوق الوصايا أو التبني',
+    'جرائم أخرى تتعلق بحقوق الأبوة أو الأسرة',
+  ],
+  'جرائم التعدي على الأملاك العامة أو الخاصة أو إتلاف المال': [
+    'الحريق الجنائي أو العمد أو الإتلاف عمداً بواسطة النار أو اضرام الحرائق',
+    'الحريق على وجه الخطأ أو الأهمال او الإتلاف بواسطة النار بأهمال',
+    'جرائم أخرى ضد الأملاك العامة أو الخاصة أو إتلاف المال',
+  ],
+  'الجرائم التي تقع ضد ممارسة السلطة المشروعة': [
+    'الرشوة وسوء استعمال الوظيفة',
+    'الإهمال من قبل الموظفين',
+    'الحريق الجنائي أو العمد أو الإتلاف عمداً بواسطة النار أو اضرام الحرائق',
+    'مخالفة أوامر مشروعة',
+    'انتحال شخصية موظف عام',
+    'الأخبار أو الشهادة أو اليمين الكاذبة',
+    'التستر على مجرم أو تهريب السجناء',
+    'اهانة أو ذم أو قدح أو تحقير الموظفين العمومين أو التعدي عليهم',
+    'الاعتداء على مأموري البوليس أو اعاقة عملهم',
+    'جرائم أخرى ضد السلطة المشروعة',
+  ],
+  'الجرائم الأمنية': [
+    'تخابر مع العدو الصهيوني',
+    'تخابر مع دول أخرى',
+    'تخابر مع رام الله',
+    'اشتباه أمني',
+  ],
+  'الجرائم التي تمس الاقتصاد الوطني': [
+    'الاحتكار',
+    'تهريب البضائع',
+    'بيع المواد الفاسدة أو الأطعمة الغير نظيفة',
+    'اختلاس الوزن',
+    'بيع تبغ غير مجمرك',
+    'بضائع غير مطابقة للمواصفات',
+    'عدم إعلان عن اسعار البضائع',
+    'الغش التجاري',
+    'جرائم أخرى تمس بالأقتصاد الوطني',
+  ],
+  'الجرائم الأخرى': [
+    'تجاوزات المؤسسات والشركات والتجارية',
+    'مطلوب للعدالة أو الانتربول الدولي',
+    'تجاوزات كوادر الشرطة',
+    'اشتباه جنائي',
+    'جرائم أخرى عدا المذكورة أعلاه',
+  ],
+  'المحاضر': [
+    'بحث وتحري',
+    'اصابات و شهداء الانفاق التجارية',
+    'اصابات اخرى',
+    'شهداء واصابات من قبل العدو الصهيوني',
+    'اصابات العمل',
+    'وفيات مشته بها',
+    'سقوط من علو',
+    'اعتقال من قبل الاحتلال',
+    'اصابات و شهداء انفاق المقاومة',
+    'محضر تغيب',
+    'محضر حريق',
+    'محضر غريق',
+  ],
+};
 
 const List<String> kDefaultPersonRoles = [
   'مطلوب',
@@ -147,131 +333,256 @@ class ArchiveDbService {
     dbPath = p.join(rootDir, 'watan_archive.db');
     db = await openDatabase(
       dbPath,
-      version: 1,
+      version: 2,
       onCreate: (database, version) async {
-        await database.execute('''
-          CREATE TABLE departments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT UNIQUE NOT NULL
-          )
-        ''');
-
-        await database.execute('''
-          CREATE TABLE department_tasks (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            department_name TEXT NOT NULL,
-            task_name TEXT NOT NULL,
-            UNIQUE(department_name, task_name)
-          )
-        ''');
-
-        await database.execute('''
-          CREATE TABLE person_roles (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            role_name TEXT UNIQUE NOT NULL
-          )
-        ''');
-
-        await database.execute('''
-          CREATE TABLE users (
-            username TEXT PRIMARY KEY,
-            display_name TEXT NOT NULL,
-            password_hash TEXT NOT NULL,
-            pattern_hash TEXT DEFAULT '',
-            biometric_enabled INTEGER DEFAULT 0,
-            role_level TEXT NOT NULL,
-            department TEXT NOT NULL,
-            can_add INTEGER DEFAULT 1,
-            can_edit INTEGER DEFAULT 1,
-            can_delete INTEGER DEFAULT 0,
-            can_transfer INTEGER DEFAULT 1,
-            can_reports INTEGER DEFAULT 1,
-            can_civil_lookup INTEGER DEFAULT 1
-          )
-        ''');
-
-        await database.execute('''
-          CREATE TABLE signals (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            signal_uid TEXT UNIQUE NOT NULL,
-            signal_number TEXT NOT NULL,
-            direction TEXT NOT NULL,
-            department TEXT NOT NULL,
-            task_type TEXT NOT NULL,
-            external_entity TEXT NOT NULL,
-            subject TEXT NOT NULL,
-            status TEXT NOT NULL,
-            due_date TEXT NOT NULL,
-            notes TEXT DEFAULT '',
-            folder_path TEXT NOT NULL,
-            created_by TEXT NOT NULL,
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL
-          )
-        ''');
-
-        await database.execute('''
-          CREATE TABLE signal_persons (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            signal_uid TEXT NOT NULL,
-            person_id TEXT NOT NULL,
-            full_name TEXT NOT NULL,
-            governorate TEXT DEFAULT '',
-            mobile TEXT DEFAULT '',
-            person_role TEXT NOT NULL
-          )
-        ''');
-
-        await database.execute('''
-          CREATE TABLE attachments (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            signal_uid TEXT NOT NULL,
-            custom_name TEXT NOT NULL,
-            file_path TEXT NOT NULL,
-            created_at TEXT NOT NULL
-          )
-        ''');
-
-        await database.execute('''
-          CREATE TABLE audit_logs (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            username TEXT NOT NULL,
-            department TEXT NOT NULL,
-            action_type TEXT NOT NULL,
-            details TEXT NOT NULL,
-            created_at TEXT NOT NULL
-          )
-        ''');
-
-        for (final d in kDefaultDepartments) {
-          await database.insert('departments', {'name': d}, conflictAlgorithm: ConflictAlgorithm.ignore);
-          final tasks = (d == 'قسم العمليات') ? kOperationsDefaultTasks : kGeneralDefaultTasks;
-          for (final t in tasks) {
-            await database.insert('department_tasks', {'department_name': d, 'task_name': t}, conflictAlgorithm: ConflictAlgorithm.ignore);
-          }
+        await _createAllTables(database);
+        await _seedInitialData(database);
+      },
+      onUpgrade: (database, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          await _upgradeToV2(database);
         }
-
-        for (final r in kDefaultPersonRoles) {
-          await database.insert('person_roles', {'role_name': r}, conflictAlgorithm: ConflictAlgorithm.ignore);
-        }
-
-        await database.insert('users', {
-          'username': 'admin',
-          'display_name': 'المدير العام',
-          'password_hash': sha256Text('8883277'),
-          'pattern_hash': '',
-          'biometric_enabled': 1,
-          'role_level': 'admin',
-          'department': 'المدير العام',
-          'can_add': 1,
-          'can_edit': 1,
-          'can_delete': 1,
-          'can_transfer': 1,
-          'can_reports': 1,
-          'can_civil_lookup': 1,
-        });
       },
     );
+  }
+
+  Future<void> _createAllTables(Database database) async {
+    await database.execute('''
+      CREATE TABLE departments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE NOT NULL
+      )
+    ''');
+
+    await database.execute('''
+      CREATE TABLE main_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE NOT NULL
+      )
+    ''');
+
+    await database.execute('''
+      CREATE TABLE sub_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        main_category TEXT NOT NULL,
+        sub_name TEXT NOT NULL,
+        UNIQUE(main_category, sub_name)
+      )
+    ''');
+
+    await database.execute('''
+      CREATE TABLE department_tasks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        department_name TEXT NOT NULL,
+        task_name TEXT NOT NULL,
+        UNIQUE(department_name, task_name)
+      )
+    ''');
+
+    await database.execute('''
+      CREATE TABLE person_roles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        role_name TEXT UNIQUE NOT NULL
+      )
+    ''');
+
+    await database.execute('''
+      CREATE TABLE users (
+        username TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        pattern_hash TEXT DEFAULT '',
+        biometric_enabled INTEGER DEFAULT 0,
+        is_active INTEGER DEFAULT 1,
+        role_level TEXT NOT NULL,
+        department TEXT NOT NULL,
+        can_add INTEGER DEFAULT 1,
+        can_edit INTEGER DEFAULT 1,
+        can_delete INTEGER DEFAULT 0,
+        can_transfer INTEGER DEFAULT 1,
+        can_reports INTEGER DEFAULT 1,
+        can_civil_lookup INTEGER DEFAULT 1
+      )
+    ''');
+
+    await database.execute('''
+      CREATE TABLE signals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_uid TEXT UNIQUE NOT NULL,
+        signal_number TEXT NOT NULL,
+        direction TEXT NOT NULL,
+        department TEXT NOT NULL,
+        main_category TEXT DEFAULT '',
+        sub_category TEXT DEFAULT '',
+        task_type TEXT NOT NULL,
+        external_entity TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        status TEXT NOT NULL,
+        status_updated_at TEXT DEFAULT '',
+        due_date TEXT NOT NULL,
+        notes TEXT DEFAULT '',
+        folder_path TEXT NOT NULL,
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      )
+    ''');
+
+    await database.execute('''
+      CREATE TABLE signal_status_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_uid TEXT NOT NULL,
+        status_name TEXT NOT NULL,
+        action_time TEXT NOT NULL,
+        performed_by TEXT NOT NULL,
+        notes TEXT DEFAULT ''
+      )
+    ''');
+
+    await database.execute('''
+      CREATE TABLE signal_persons (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_uid TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        governorate TEXT DEFAULT '',
+        mobile TEXT DEFAULT '',
+        person_role TEXT NOT NULL
+      )
+    ''');
+
+    await database.execute('''
+      CREATE TABLE attachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_uid TEXT NOT NULL,
+        custom_name TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+
+    await database.execute('''
+      CREATE TABLE audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL,
+        department TEXT NOT NULL,
+        action_type TEXT NOT NULL,
+        details TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+  }
+
+  Future<void> _seedInitialData(Database database) async {
+    for (final d in kDefaultDepartments) {
+      await database.insert('departments', {'name': d}, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+
+    for (final entry in kDefaultClassifications.entries) {
+      await database.insert('main_categories', {'name': entry.key}, conflictAlgorithm: ConflictAlgorithm.ignore);
+      for (final sub in entry.value) {
+        await database.insert(
+          'sub_categories',
+          {'main_category': entry.key, 'sub_name': sub},
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    }
+
+    for (final r in kDefaultPersonRoles) {
+      await database.insert('person_roles', {'role_name': r}, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+
+    await database.insert('users', {
+      'username': 'admin',
+      'display_name': 'المدير العام',
+      'password_hash': sha256Text('8883277'),
+      'pattern_hash': '',
+      'biometric_enabled': 1,
+      'is_active': 1,
+      'role_level': 'admin',
+      'department': 'المدير العام',
+      'can_add': 1,
+      'can_edit': 1,
+      'can_delete': 1,
+      'can_transfer': 1,
+      'can_reports': 1,
+      'can_civil_lookup': 1,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  Future<void> _upgradeToV2(Database database) async {
+    await database.execute('''
+      CREATE TABLE IF NOT EXISTS main_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT UNIQUE NOT NULL
+      )
+    ''');
+    await database.execute('''
+      CREATE TABLE IF NOT EXISTS sub_categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        main_category TEXT NOT NULL,
+        sub_name TEXT NOT NULL,
+        UNIQUE(main_category, sub_name)
+      )
+    ''');
+    await database.execute('''
+      CREATE TABLE IF NOT EXISTS signal_status_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_uid TEXT NOT NULL,
+        status_name TEXT NOT NULL,
+        action_time TEXT NOT NULL,
+        performed_by TEXT NOT NULL,
+        notes TEXT DEFAULT ''
+      )
+    ''');
+
+    try {
+      await database.execute("ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1");
+    } catch (_) {}
+    try {
+      await database.execute("ALTER TABLE signals ADD COLUMN main_category TEXT DEFAULT ''");
+    } catch (_) {}
+    try {
+      await database.execute("ALTER TABLE signals ADD COLUMN sub_category TEXT DEFAULT ''");
+    } catch (_) {}
+    try {
+      await database.execute("ALTER TABLE signals ADD COLUMN status_updated_at TEXT DEFAULT ''");
+    } catch (_) {}
+
+    await database.execute("UPDATE signals SET status = 'منجز' WHERE status = 'منجز ومغلق'");
+    await database.execute("UPDATE signals SET status = 'قيد العمل' WHERE status = 'عالق / متأخر'");
+
+    for (final entry in kDefaultClassifications.entries) {
+      await database.insert('main_categories', {'name': entry.key}, conflictAlgorithm: ConflictAlgorithm.ignore);
+      for (final sub in entry.value) {
+        await database.insert(
+          'sub_categories',
+          {'main_category': entry.key, 'sub_name': sub},
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    }
+  }
+
+  Future<void> recordSignalStatusAction({
+    required String signalUid,
+    required String statusName,
+    required String performedBy,
+    String actionTime = '',
+    String notes = '',
+  }) async {
+    if (db == null) return;
+    final stamp = actionTime.isNotEmpty
+        ? actionTime
+        : DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now());
+    await db!.insert('signal_status_history', {
+      'signal_uid': signalUid,
+      'status_name': statusName,
+      'action_time': stamp,
+      'performed_by': performedBy,
+      'notes': notes,
+    });
   }
 
   Future<void> logAudit(String username, String dept, String action, String details) async {
@@ -297,19 +608,16 @@ class ArchiveDbService {
     return targetDir;
   }
 
-  /// ربط قاعدة السجل المدني بوضع القراءة فقط (Read-Only) لمنع أي تعديل أو تلف نهائياً
   Future<bool> connectCivilRegistry(String path) async {
     try {
       final f = File(path);
       if (!await f.exists() || await f.length() < 1024 * 1024) return false;
 
-      // فحص الترويسة للقراءة فقط دون تعديل أي بايت في الملف
       final raf = await f.open(mode: FileMode.read);
       final header = await raf.read(16);
       await raf.close();
       final headerStr = String.fromCharCodes(header);
       if (!headerStr.startsWith('SQLite format 3')) {
-        // الملف مقفل بتشفير خارجي: نرفض لمسه حتى لا يتلف
         return false;
       }
 
@@ -341,7 +649,6 @@ class ArchiveDbService {
     } catch (_) {}
   }
 
-  /// البحث الذكي في قاعدة السجل المدني (برقم الهوية أو الاسم بجميع احتمالاته وتجاوز الأخطاء)
   Future<List<Map<String, dynamic>>> searchPersonsInCivilRegistry(String queryInput) async {
     final q = queryInput.trim();
     if (civilDb == null || !civilDb!.isOpen || q.isEmpty) return [];
@@ -422,7 +729,6 @@ class ArchiveDbService {
     return list.isNotEmpty ? list.first : null;
   }
 
-  /// تصدير نسخة احتياطية (شاملة لكل الأقسام أو مخصصة لقسم واحد فقط)
   Future<String> exportBackupZip({String? specificDepartment}) async {
     final stamp = DateFormat('yyyy-MM-dd_HH-mm').format(DateTime.now());
     final isDept = specificDepartment != null && specificDepartment != 'جميع الأقسام';
@@ -449,9 +755,11 @@ class ArchiveDbService {
       final uids = signals.map((e) => e['signal_uid'].toString()).toList();
       final persons = <Map<String, dynamic>>[];
       final atts = <Map<String, dynamic>>[];
+      final history = <Map<String, dynamic>>[];
       for (final u in uids) {
         persons.addAll(await db!.query('signal_persons', where: 'signal_uid = ?', whereArgs: [u]));
         atts.addAll(await db!.query('attachments', where: 'signal_uid = ?', whereArgs: [u]));
+        history.addAll(await db!.query('signal_status_history', where: 'signal_uid = ?', whereArgs: [u]));
       }
       final payloadFile = File(p.join(rootDir, 'dept_payload.json'));
       await payloadFile.writeAsString(jsonEncode({
@@ -459,6 +767,7 @@ class ArchiveDbService {
         'signals': signals,
         'signal_persons': persons,
         'attachments': atts,
+        'signal_status_history': history,
       }));
       encoder.addFile(payloadFile, 'dept_payload.json');
       await payloadFile.delete();
@@ -478,7 +787,6 @@ class ArchiveDbService {
     return zipPath;
   }
 
-  /// استعادة ذكية: إذا كانت نسخة قسم، تدمج في هذا القسم فقط دون المساس بباقي الأقسام عند المدير العام
   Future<String> restoreBackupZip(String zipFilePath) async {
     final bytes = await File(zipFilePath).readAsBytes();
     final archive = ZipDecoder().decodeBytes(bytes);
@@ -510,6 +818,7 @@ class ArchiveDbService {
             final uid = os['signal_uid'].toString();
             await txn.delete('signal_persons', where: 'signal_uid = ?', whereArgs: [uid]);
             await txn.delete('attachments', where: 'signal_uid = ?', whereArgs: [uid]);
+            await txn.delete('signal_status_history', where: 'signal_uid = ?', whereArgs: [uid]);
           }
           await txn.delete('signals', where: 'department = ?', whereArgs: [targetDept]);
 
@@ -524,6 +833,12 @@ class ArchiveDbService {
           for (final at in (payload!['attachments'] as List)) {
             final map = Map<String, dynamic>.from(at)..remove('id');
             await txn.insert('attachments', map);
+          }
+          if (payload!['signal_status_history'] != null) {
+            for (final hi in (payload!['signal_status_history'] as List)) {
+              final map = Map<String, dynamic>.from(hi)..remove('id');
+              await txn.insert('signal_status_history', map);
+            }
           }
         });
       }
