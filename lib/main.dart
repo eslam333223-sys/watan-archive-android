@@ -548,6 +548,33 @@ class _LoginScreenState extends State<LoginScreen> {
                     Text(_err, textAlign: TextAlign.center, style: const TextStyle(color: Colors.redAccent)),
                   ],
                 ],
+                      const SizedBox(height: 18),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0A141E).withOpacity(0.75),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: const Color(0xFFD4AF37).withOpacity(0.55), width: 1),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.verified, size: 15, color: Color(0xFFFBBF24)),
+                            SizedBox(width: 6),
+                            Text(
+                              'المصمم / ',
+                              style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
+                            ),
+                            Text(
+                              'Anas',
+                              textDirection: TextDirection.ltr,
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white, letterSpacing: 0.5),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                
               ),
             ),
           ),
@@ -603,6 +630,9 @@ class _PatternLockGridState extends State<PatternLockGrid> {
   Widget build(BuildContext context) {
     return Column(
       children: [
+        Directionality(
+          textDirection: TextDirection.ltr,
+          child:        
         GestureDetector(
           onPanStart: (d) {
             _selected.clear();
@@ -655,6 +685,7 @@ class _PatternLockGridState extends State<PatternLockGrid> {
             ),
           ),
         ),
+          ),
         const SizedBox(height: 6),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -1305,40 +1336,10 @@ class _DashboardHomeScreenState extends State<DashboardHomeScreen> {
           ],
         ),
         actions: [
-          if (canCivil)
-            IconButton(
-              tooltip: 'ربط السجل المدني (aids.db)',
-              icon: Icon(Icons.storage, color: _civilConnected ? const Color(0xFF22C55E) : Colors.orangeAccent),
-              onPressed: _pickAndConnectCivilDb,
-            ),
           IconButton(
-            tooltip: 'ربط مستند إكسل (بيانات الضباط)',
-            icon: const Icon(Icons.military_tech, color: Color(0xFFFBBF24)),
-            onPressed: _importOfficersExcelFromMenu,
-          ),
-          PopupMenuButton<String>(
-            onSelected: (v) async {
-              if (v == 'officers') _importOfficersExcelFromMenu();
-              if (v == 'backup') _showBackupRestoreSheet();
-              if (v == 'security') _showSecurityPreferencesDialog();
-              if (v == 'admin' && isAdmin) {
-                await Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminControlCenterPage()));
-                _loadSignals();
-              }
-              if (v == 'logout') {
-                _isUserLoggedIn = false;
-                await ArchiveDbService.instance.lockCivilRegistryOnExit();
-                if (!mounted) return;
-                Navigator.pushAndRemoveUntil(context, MaterialPageRoute(builder: (_) => const LoginScreen()), (r) => false);
-              }
-            },
-            itemBuilder: (_) => [
-              const PopupMenuItem(value: 'officers', child: Text('ربط مستند إكسل (بيانات الضباط)')),
-              const PopupMenuItem(value: 'backup', child: Text('النسخ الاحتياطي والاستعادة (ZIP)')),
-              const PopupMenuItem(value: 'security', child: Text('إعدادات البصمة وقفل النمط')),
-              if (isAdmin) const PopupMenuItem(value: 'admin', child: Text('مركز تحكم المدير العام')),
-              const PopupMenuItem(value: 'logout', child: Text('تسجيل الخروج وقفل التطبيق')),
-            ],
+            tooltip: 'تحديث السجل',
+            icon: const Icon(Icons.refresh, color: Color(0xFF38BDF8)),
+            onPressed: _loadSignals,
           ),
         ],
       ),
@@ -2088,14 +2089,15 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
       '${_numCtrl.text.trim()}_${_subjectCtrl.text.trim()}',
     );
 
-    final subOrTask = _selectedSubCategory.isNotEmpty ? _selectedSubCategory : 'عام';
-
+    final canClassify = (widget.currentUser['can_classify'] as int? ?? 1) == 1;
+    final subOrTask = canClassify ? (_selectedSubCategory.isNotEmpty ? _selectedSubCategory : 'عام') : 'عام';
     await db.insert('signals', {
       'signal_uid': uid,
       'signal_number': _numCtrl.text.trim(),
       'direction': _direction,
       'department': _targetDept,
-      'main_category': _selectedMainCategory,
+      'main_category': canClassify ? _selectedMainCategory : 'إداري',
+
       'sub_category': subOrTask,
       'task_type': subOrTask,
       'external_entity': _selectedEntity == 'أخرى' ? (_entityCtrl.text.trim().isEmpty ? 'أخرى' : _entityCtrl.text.trim()) : _selectedEntity,
@@ -2201,6 +2203,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
               controller: _numCtrl,
               decoration: const InputDecoration(labelText: 'رقم الاستدلال / الملف *', border: OutlineInputBorder()),
             ),
+            if ((widget.currentUser['can_classify'] as int? ?? 1) == 1) ...[
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               value: _mainCategories.contains(_selectedMainCategory) ? _selectedMainCategory : null,
@@ -2227,6 +2230,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
                 if (v != null) setState(() => _selectedSubCategory = v);
               },
             ),
+              ],
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               value: _selectedActionStatus,
