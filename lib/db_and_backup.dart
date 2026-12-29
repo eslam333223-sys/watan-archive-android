@@ -370,6 +370,8 @@ class ArchiveDbService {
         if (oldVersion < 4) await _upgradeToV4(database);
         if (oldVersion < 5) await _upgradeToV5(database);
       },
+    );
+  }
 
   Future<void> _createAllTables(Database database) async {
     await database.execute('''
