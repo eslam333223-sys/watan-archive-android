@@ -640,45 +640,89 @@ class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
   bool get isAdmin => widget.currentUser['role_level'] == 'admin';
   bool get canAdd => (widget.currentUser['can_add'] as int? ?? 1) == 1;
 
+  Future<bool> _confirmExitApp() async {
+    final res = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF132638),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFFD4AF37)),
+        ),
+        title: const Row(
+          children: [
+            Icon(Icons.exit_to_app, color: Color(0xFFFBBF24)),
+            SizedBox(width: 8),
+            Text('تأكيد الخروج', style: TextStyle(fontSize: 16, color: Color(0xFFFBBF24))),
+          ],
+        ),
+        content: const Text('هل تريد الخروج من التطبيق؟'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('لا (بقاء)'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.redAccent, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('نعم (خروج)'),
+          ),
+        ],
+      ),
+    );
+    return res ?? false;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return ReportsAndStatsPage(
-      key: ValueKey(_refreshSeed),
-      currentDepartment: widget.activeDepartment,
-      isAdmin: isAdmin,
-      username: widget.currentUser['username'].toString(),
-      onOpenArchiveList: () async {
-        await Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => DashboardHomeScreen(
-              currentUser: widget.currentUser,
-              activeDepartment: widget.activeDepartment,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final shouldExit = await _confirmExitApp();
+        if (shouldExit) {
+          await ArchiveDbService.instance.lockCivilRegistryOnExit();
+          SystemNavigator.pop();
+        }
+      },
+      child: ReportsAndStatsPage(
+        key: ValueKey(_refreshSeed),
+        currentDepartment: widget.activeDepartment,
+        isAdmin: isAdmin,
+        username: widget.currentUser['username'].toString(),
+        onOpenArchiveList: () async {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (_) => DashboardHomeScreen(
+                currentUser: widget.currentUser,
+                activeDepartment: widget.activeDepartment,
+              ),
             ),
-          ),
-        );
-        if (mounted) setState(() => _refreshSeed++);
-      },
-      onNewCasePressed: canAdd
-          ? () async {
-              final created = await Navigator.push<bool>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => NewSignalEntryPage(
-                    currentUser: widget.currentUser,
-                    activeDepartment: widget.activeDepartment,
+          );
+          if (mounted) setState(() => _refreshSeed++);
+        },
+        onNewCasePressed: canAdd
+            ? () async {
+                final created = await Navigator.push<bool>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => NewSignalEntryPage(
+                      currentUser: widget.currentUser,
+                      activeDepartment: widget.activeDepartment,
+                    ),
                   ),
-                ),
-              );
-              if (created == true && mounted) setState(() => _refreshSeed++);
-            }
-          : null,
-      onLogoutPressed: () async {
-        _isUserLoggedIn = false;
-        await ArchiveDbService.instance.lockCivilRegistryOnExit();
-        if (!mounted) return;
-        Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
-      },
+                );
+                if (created == true && mounted) setState(() => _refreshSeed++);
+              }
+            : null,
+        onLogoutPressed: () async {
+          _isUserLoggedIn = false;
+          await ArchiveDbService.instance.lockCivilRegistryOnExit();
+          if (!mounted) return;
+          Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
+        },
+      ),
     );
   }
 }
@@ -1477,6 +1521,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
   final _notesCtrl = TextEditingController();
   final _assignDateCtrl = TextEditingController();
   final _incidentDateCtrl = TextEditingController();
+  final _customExhibitCtrl = TextEditingController();
 
   String _direction = 'وارد';
   late String _targetDept;
@@ -1486,6 +1531,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
   List<String> _subCategories = [];
   String _selectedSubCategory = '';
   String _selectedActionStatus = kSignalActionStatuses.first;
+  String _selectedEntity = kExternalEntities.first;
   String _selectedExhibit = kExhibitTypes.first;
   List<String> _roles = [];
   List<Map<String, dynamic>> _officers = [];
@@ -1785,15 +1831,15 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
       'main_category': _selectedMainCategory,
       'sub_category': subOrTask,
       'task_type': subOrTask,
-      'external_entity': _entityCtrl.text.trim().isEmpty ? 'غير محدد' : _entityCtrl.text.trim(),
+      'external_entity': _selectedEntity == 'أخرى' ? (_entityCtrl.text.trim().isEmpty ? 'أخرى' : _entityCtrl.text.trim()) : _selectedEntity,
       'subject': _subjectCtrl.text.trim(),
       'status': _selectedActionStatus,
       'status_updated_at': nowStr,
       'assignment_date': _assignDateCtrl.text.trim(),
       'incident_date': _incidentDateCtrl.text.trim(),
       'incident_location': _locationCtrl.text.trim(),
-      'attached_exhibits': _selectedExhibit,
-      'assigned_officer_name': _selectedOfficer?['full_name']?.toString() ?? '',
+      'attached_exhibits': (_selectedExhibit == 'مبرزات ومضبوطات أخرى' && _customExhibitCtrl.text.trim().isNotEmpty) ? _customExhibitCtrl.text.trim() : _selectedExhibit,
+      'assigned_officer_name': _selectedOfficer == null ? '' : '${_selectedOfficer!['full_name']} (${_selectedOfficer!['workplace'] ?? ''})',
       'assigned_officer_id': _selectedOfficer?['officer_id']?.toString() ?? '',
       'due_date': dueStr,
       'notes': _notesCtrl.text.trim(),
@@ -1944,7 +1990,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
                     items: _officers
                         .map((of) => DropdownMenuItem<Map<String, dynamic>>(
                               value: of,
-                              child: Text('${of['full_name']} (${of['officer_id']})', overflow: TextOverflow.ellipsis),
+                              child: Text('${of['full_name']} — ${of['workplace'] ?? ''}', overflow: TextOverflow.ellipsis),
                             ))
                         .toList(),
                     onChanged: (v) => setState(() => _selectedOfficer = v),
@@ -2012,11 +2058,43 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
                 if (v != null) setState(() => _selectedExhibit = v);
               },
             ),
+            if (_selectedExhibit == 'مبرزات ومضبوطات أخرى') ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _customExhibitCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'اكتب اسم / وصف المبرز غير المدرج في القائمة *',
+                  prefixIcon: Icon(Icons.edit_note, color: Color(0xFFFBBF24)),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
             const SizedBox(height: 12),
-            TextField(
-              controller: _entityCtrl,
-              decoration: const InputDecoration(labelText: 'الجهة المرسلة / المستقبلة', border: OutlineInputBorder()),
+            DropdownButtonFormField<String>(
+              value: _selectedEntity,
+              isExpanded: true,
+              decoration: const InputDecoration(
+                labelText: 'الجهة المرسلة / المستقبلة',
+                prefixIcon: Icon(Icons.account_balance, color: Color(0xFF38BDF8)),
+                border: OutlineInputBorder(),
+              ),
+              items: kExternalEntities.map((ent) => DropdownMenuItem(value: ent, child: Text(ent))).toList(),
+              onChanged: (v) {
+                if (v != null) setState(() => _selectedEntity = v);
+              },
             ),
+            if (_selectedEntity == 'أخرى') ...[
+              const SizedBox(height: 8),
+              TextField(
+                controller: _entityCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'اكتب اسم الجهة المرسلة / المستقبلة *',
+                  prefixIcon: Icon(Icons.edit, color: Color(0xFFFBBF24)),
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+
             const SizedBox(height: 12),
             TextField(
               controller: _subjectCtrl,
