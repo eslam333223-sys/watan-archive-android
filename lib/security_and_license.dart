@@ -6,16 +6,16 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:encrypt/encrypt.dart' as enc;
 import 'package:shared_preferences/shared_preferences.dart';
 
-const String _kMasterSalt = 'WATAN_MABAHITH_GAZA_2026_SEC_#9910';
+const String _kMasterSalt = 'WATAN_ARCHIVE_MABAHETH_SECRET_2026_#99';
 
 String sha256Text(String input) {
   return sha256.convert(utf8.encode(input.trim())).toString();
 }
 
 class LicenseAndSecurityManager {
-  static const String _prefLicenseKey = 'watan_license_key_v1';
-  static const String _prefActivatedAt = 'watan_activated_at_v1';
-  static const String _prefLastSeenTime = 'watan_last_seen_time_v1';
+  static const String _prefLicenseKey = 'watan_license_key_v2';
+  static const String _prefActivatedAt = 'watan_activated_at_v2';
+  static const String _prefLastSeenTime = 'watan_last_seen_time_v2';
 
   static Future<String> getDeviceFingerprintCode() async {
     final info = DeviceInfoPlugin();
@@ -31,22 +31,41 @@ class LicenseAndSecurityManager {
     return 'MA-${digest.substring(0, 4)}-${digest.substring(4, 8)}-${digest.substring(8, 12)}';
   }
 
-  static String generateActivationKey(String deviceCode, int validDays) {
+  /// توليد مفتاح متطابق 100% مع أداة البايثون: WTN-{period}-{sig0:4}-{sig4:8}-{sig8:12}
+  static String generateActivationKeyWithPeriod(String deviceCode, String periodCode) {
     final cleanCode = deviceCode.trim().toUpperCase();
-    final payload = '$cleanCode|$validDays';
-    final sig = sha256.convert(utf8.encode('$_kMasterSalt|SIGN|$payload')).toString().toUpperCase().substring(0, 12);
-    return '$validDays-$sig';
+    final cleanPeriod = periodCode.trim().toUpperCase();
+    final raw = '$cleanCode|$cleanPeriod|$_kMasterSalt';
+    final sig = sha256.convert(utf8.encode(raw)).toString().toUpperCase().substring(0, 12);
+    return 'WTN-$cleanPeriod-${sig.substring(0, 4)}-${sig.substring(4, 8)}-${sig.substring(8, 12)}';
+  }
+
+  /// دالة متوافقة مع شاشة المدير داخل التطبيق (تحوّل عدد الأيام إلى periodCode)
+  static String generateActivationKey(String deviceCode, int validDays) {
+    final periodCode = validDays == 0 ? 'PERM' : validDays.toString();
+    return generateActivationKeyWithPeriod(deviceCode, periodCode);
+  }
+
+  static int? _periodToMilliseconds(String periodCode) {
+    if (periodCode == 'PERM') return 0; // دائم
+    if (periodCode == '48H') return 48 * 60 * 60 * 1000;
+    final days = int.tryParse(periodCode);
+    if (days != null && days > 0) {
+      return days * 24 * 60 * 60 * 1000;
+    }
+    return null;
   }
 
   static Future<bool> activateWithKey(String inputKey) async {
     final cleanKey = inputKey.trim().toUpperCase();
     final parts = cleanKey.split('-');
-    if (parts.length != 2) return false;
-    final days = int.tryParse(parts[0]);
-    if (days == null || days < 0) return false;
+    if (parts.length != 5 || parts[0] != 'WTN') return false;
+
+    final periodCode = parts[1];
+    if (_periodToMilliseconds(periodCode) == null) return false;
 
     final deviceCode = await getDeviceFingerprintCode();
-    final expected = generateActivationKey(deviceCode, days);
+    final expected = generateActivationKeyWithPeriod(deviceCode, periodCode);
     if (cleanKey != expected) return false;
 
     final prefs = await SharedPreferences.getInstance();
@@ -74,19 +93,24 @@ class LicenseAndSecurityManager {
     await prefs.setInt(_prefLastSeenTime, nowMs);
 
     final parts = savedKey.split('-');
-    if (parts.length != 2) return {'valid': false, 'reason': 'مفتاح تفعيل تالف.'};
-    final days = int.tryParse(parts[0]) ?? -1;
+    if (parts.length != 5 || parts[0] != 'WTN') {
+      return {'valid': false, 'reason': 'مفتاح تفعيل تالف.'};
+    }
+
+    final periodCode = parts[1];
+    final durationMs = _periodToMilliseconds(periodCode);
+    if (durationMs == null) return {'valid': false, 'reason': 'مدة ترخيص غير صالحة.'};
 
     final deviceCode = await getDeviceFingerprintCode();
-    if (generateActivationKey(deviceCode, days) != savedKey) {
+    if (generateActivationKeyWithPeriod(deviceCode, periodCode) != savedKey) {
       return {'valid': false, 'reason': 'نسخة غير مصرحة: بصمة الجهاز لا تطابق الترخيص!'};
     }
 
-    if (days == 0) {
+    if (durationMs == 0) {
       return {'valid': true, 'daysLeft': 99999, 'permanent': true};
     }
 
-    final expiryMs = activatedAt + (days * 24 * 60 * 60 * 1000);
+    final expiryMs = activatedAt + durationMs;
     if (nowMs > expiryMs) {
       return {'valid': false, 'reason': 'انتهت مدة ترخيص البرنامج. يرجى التواصل مع الإدارة لتجديد المفتاح.'};
     }
