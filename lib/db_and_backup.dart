@@ -355,7 +355,7 @@ class ArchiveDbService {
     dbPath = p.join(rootDir, 'watan_archive.db');
     db = await openDatabase(
       dbPath,
-      version: 4,
+      version: 5,
       onCreate: (database, version) async {
         await _createAllTables(database);
         await _seedInitialData(database);
@@ -368,10 +368,8 @@ class ArchiveDbService {
           await _upgradeToV3(database);
         }
         if (oldVersion < 4) await _upgradeToV4(database);
+        if (oldVersion < 5) await _upgradeToV5(database);
       },
-    );
-    await autoDiscoverAndConnectCivilRegistry();
-  }
 
   Future<void> _createAllTables(Database database) async {
     await database.execute('''
@@ -437,7 +435,8 @@ class ArchiveDbService {
         can_delete INTEGER DEFAULT 0,
         can_transfer INTEGER DEFAULT 1,
         can_reports INTEGER DEFAULT 1,
-        can_civil_lookup INTEGER DEFAULT 1
+        can_civil_lookup INTEGER DEFAULT 1,
+        can_classify INTEGER DEFAULT 1
       )
     ''');
 
@@ -588,6 +587,12 @@ class ArchiveDbService {
       await database.execute("ALTER TABLE officers ADD COLUMN workplace TEXT DEFAULT ''");
     } catch (_) {}
   }
+  Future<void> _upgradeToV5(Database database) async {
+    try {
+      await database.execute('ALTER TABLE users ADD COLUMN can_classify INTEGER DEFAULT 1');
+    } catch (_) {}
+  }
+
 
   /// استيراد ملف إكسل (بيانات الضباط): رقم الهوية + الاسم الرباعي + مكان العمل
   Future<Map<String, dynamic>> importOfficersExcel(String excelPath) async {
