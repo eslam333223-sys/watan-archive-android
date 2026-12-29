@@ -568,7 +568,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             Text(
                               'Anas',
-                              textDirection: ui.TextDirection.ltr
+                              textDirection: ui.TextDirection.ltr,
                               style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white, letterSpacing: 0.5),
                             ),
                           ],
@@ -632,7 +632,7 @@ class _PatternLockGridState extends State<PatternLockGrid> {
     return Column(
       children: [
         Directionality(
-          textDirection: ui.TextDirection.ltr
+          textDirection: ui.TextDirection.ltr,
           child:        
         GestureDetector(
           onPanStart: (d) {
