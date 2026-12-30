@@ -149,7 +149,7 @@ class LicenseSecurityService {
   }
 
   Future<Map<String, dynamic>> checkLicenseStatus() async {
-    final res = await LicenseAndSecurityManager.verifyCurrentLicense();
+    final res = await LicenseAndSecurityManager.verifyLicenseStatus();
     return {
       'valid': res['valid'] == true,
       'message': (res['reason'] ?? '').toString(),
