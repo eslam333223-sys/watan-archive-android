@@ -27,14 +27,14 @@ jobs:
       - name: Ensure Arabic Font Asset
         run: |
           mkdir -p assets/fonts
-          curl -L -s "https://githubusercontent.com" -o assets/fonts/Cairo-Regular.ttf
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-arabeyes
+          cp /usr/share/fonts/truetype/arabeyes/ae_Cortoba.ttf assets/fonts/Cairo-Regular.ttf
 
       - name: Create Android & Project Scaffold
         run: |
           flutter create --platforms=android --org com.watan.archive --project-name watan_archive .
           python3 - << 'EOF'
           import os, re, glob
-
           manifest_path = "android/app/src/main/AndroidManifest.xml"
           with open(manifest_path, "r", encoding="utf-8") as f:
               txt = f.read()
