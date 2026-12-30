@@ -24,6 +24,11 @@ jobs:
           flutter-version: '3.24.5'
           cache: true
 
+      - name: Ensure Arabic Font Asset
+        run: |
+          mkdir -p assets/fonts
+          curl -L -s "https://githubusercontent.com" -o assets/fonts/Cairo-Regular.ttf
+
       - name: Create Android & Project Scaffold
         run: |
           flutter create --platforms=android --org com.watan.archive --project-name watan_archive .
@@ -51,7 +56,6 @@ jobs:
 
           with open(manifest_path, "w", encoding="utf-8") as f:
               f.write(txt)
-
           kt_lines = [
               "import android.hardware.biometrics.BiometricManager",
               "import android.hardware.biometrics.BiometricPrompt",
@@ -62,7 +66,7 @@ jobs:
               "import io.flutter.plugin.common.MethodChannel",
               "",
               "class MainActivity: FlutterActivity() {",
-              "    private val CHANNEL = \"com.watan.archive/security\"",
+              "    private val CHANNEL = \"com.watan.archive/security_auth\"",
               "    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {",
               "        super.configureFlutterEngine(flutterEngine)",
               "        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).setMethodCallHandler { call, result ->",
@@ -75,25 +79,17 @@ jobs:
               "                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {",
               "                        builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.BIOMETRIC_WEAK)",
               "                    }",
-              "                    builder.setNegativeButton(\"إلغاء\", mainExecutor) { _, _ -> if (!replied) { replied = true; result.success(\"CANCELLED\") } }",
+              "                    builder.setNegativeButton(\"إلغاء\", mainExecutor) { _, _ -> if (!replied) { replied = true; result.success(false) } }",
               "                    val prompt = builder.build()",
               "                    prompt.authenticate(CancellationSignal(), mainExecutor, object : BiometricPrompt.AuthenticationCallback() {",
               "                        override fun onAuthenticationSucceeded(res: BiometricPrompt.AuthenticationResult?) {",
-              "                            if (!replied) { replied = true; result.success(\"SUCCESS\") }",
+              "                            if (!replied) { replied = true; result.success(true) }",
               "                        }",
               "                        override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {",
-              "                            if (!replied) {",
-              "                                replied = true",
-              "                                if (errorCode == 10 || errorCode == 13) {",
-
-              "                                    result.success(\"CANCELLED\")",
-              "                                } else {",
-              "                                    result.success(\"تعذر التحقق: \" + (errString?.toString() ?: \"تأكد من تسجيل البصمة أو الوجه في إعدادات الهاتف\"))",
-              "                                }",
-              "                            }",
+              "                            if (!replied) { replied = true; result.success(false) }",
               "                        }",
               "                    })",
-              "                } else { result.success(\"الجهاز لا يدعم البصمة\") }",
+              "                } else { result.success(false) }",
               "            } else { result.notImplemented() }",
               "        }",
               "    }",
@@ -111,7 +107,8 @@ jobs:
       - name: Get dependencies
         run: |
           flutter pub get
-          dart run flutter_launcher_icons
+          if [ -f app_icon.png ]; then dart run flutter_launcher_icons; fi
+
       - name: Build Release APK
         run: flutter build apk --release
 
