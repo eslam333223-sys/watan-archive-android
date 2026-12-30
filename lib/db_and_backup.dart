@@ -7,6 +7,8 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'security_and_license.dart';
 
+const String kAppVersion = 'v2.1';
+
 String normalizeArabicName(String input) {
   var s = input.trim();
   s = s.replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '');
@@ -86,10 +88,7 @@ const List<String> kDefaultDepartments = [
 const List<String> kCriminalDepartments = [
   'المدير العام',
   'نائب المدير العام',
-  'قسم الإدارة',
   'قسم المعلومات',
-  'قسم التحقيق',
-  'قسم الجرائم الالكترونية',
   'قسم معسكر جباليا',
   'قسم جباليا النزلة',
   'قسم بيت لاهيا',
@@ -345,18 +344,27 @@ const List<String> kDefaultPersonRoles = [
   'متغيب',
   'صاحب منشأة',
 ];
+
 class ArchiveDbService {
   static final ArchiveDbService instance = ArchiveDbService._();
   ArchiveDbService._();
 
-  Database? db;
+  Database? primaryDb;
+  Database? previewDb;
+  String? previewDepartmentName;
+  String? previewFileName;
+  String? previewFilesDir;
+
+  Database? get db => previewDb ?? primaryDb;
+  bool get isPreviewMode => previewDb != null;
+
   Database? civilDb;
   String rootDir = '/storage/emulated/0/WatanArchive';
   String dbPath = '';
   String civilDbPath = '';
   int civilUsersCount = 0;
 
-  String get filesRootDir => p.join(rootDir, 'Archive_Files');
+  String get filesRootDir => previewFilesDir ?? p.join(rootDir, 'Archive_Files');
 
   bool isCriminalDepartment(String dept) {
     return kCriminalDepartments.contains(dept.trim());
@@ -364,10 +372,10 @@ class ArchiveDbService {
 
   Future<void> initDatabase() async {
     await Directory(rootDir).create(recursive: true);
-    await Directory(filesRootDir).create(recursive: true);
+    await Directory(p.join(rootDir, 'Archive_Files')).create(recursive: true);
 
     dbPath = p.join(rootDir, 'watan_archive.db');
-    db = await openDatabase(
+    primaryDb = await openDatabase(
       dbPath,
       version: 6,
       onCreate: (database, version) async {
@@ -382,6 +390,18 @@ class ArchiveDbService {
         if (oldVersion < 6) await _upgradeToV6(database);
       },
     );
+  }
+
+  Future<void> closePreviewBackup() async {
+    try {
+      if (previewDb != null && previewDb!.isOpen) {
+        await previewDb!.close();
+      }
+    } catch (_) {}
+    previewDb = null;
+    previewDepartmentName = null;
+    previewFileName = null;
+    previewFilesDir = null;
   }
 
   Future<void> _createAllTables(Database database) async {
@@ -723,7 +743,6 @@ class ArchiveDbService {
     }
     return targetDir;
   }
-
   Future<Map<String, dynamic>> autoDiscoverAndConnectCivilRegistry() async {
     final savedPointer = File(p.join(rootDir, 'civil_db_path.txt'));
     final candidatePaths = <String>[];
@@ -915,8 +934,9 @@ class ArchiveDbService {
       'mobile': mobile,
     };
   }
+
   Future<String> exportBackupZip({String? specificDepartment}) async {
-    final stamp = DateFormat('yyyy-MM-dd_HH-mm').format(DateTime.now());
+    final stamp = DateFormat('yyyy-MM-dd_HH-mm-ss').format(DateTime.now());
     final isDept = specificDepartment != null && specificDepartment != 'جميع الأقسام';
     final safeTag = isDept ? specificDepartment.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_') : 'ALL';
     final zipPath = p.join(rootDir, 'WatanBackup_${safeTag}_$stamp.zip');
@@ -927,25 +947,29 @@ class ArchiveDbService {
     final meta = {
       'type': isDept ? 'department' : 'full',
       'department': isDept ? specificDepartment : 'ALL',
+      'backup_serial': stamp,
       'exported_at': DateTime.now().toIso8601String(),
     };
 
+    final activeDb = primaryDb!;
+    final baseFilesDir = p.join(rootDir, 'Archive_Files');
+
     if (!isDept) {
       encoder.addFile(File(dbPath), 'watan_archive.db');
-      final fDir = Directory(filesRootDir);
+      final fDir = Directory(baseFilesDir);
       if (await fDir.exists()) {
         await encoder.addDirectory(fDir, includeDirName: true);
       }
     } else {
-      final signals = await db!.query('signals', where: 'department = ?', whereArgs: [specificDepartment]);
+      final signals = await activeDb.query('signals', where: 'department = ?', whereArgs: [specificDepartment]);
       final uids = signals.map((e) => e['signal_uid'].toString()).toList();
       final persons = <Map<String, dynamic>>[];
       final atts = <Map<String, dynamic>>[];
       final history = <Map<String, dynamic>>[];
       for (final u in uids) {
-        persons.addAll(await db!.query('signal_persons', where: 'signal_uid = ?', whereArgs: [u]));
-        atts.addAll(await db!.query('attachments', where: 'signal_uid = ?', whereArgs: [u]));
-        history.addAll(await db!.query('signal_status_history', where: 'signal_uid = ?', whereArgs: [u]));
+        persons.addAll(await activeDb.query('signal_persons', where: 'signal_uid = ?', whereArgs: [u]));
+        atts.addAll(await activeDb.query('attachments', where: 'signal_uid = ?', whereArgs: [u]));
+        history.addAll(await activeDb.query('signal_status_history', where: 'signal_uid = ?', whereArgs: [u]));
       }
       final payloadFile = File(p.join(rootDir, 'dept_payload.json'));
       await payloadFile.writeAsString(jsonEncode({
@@ -958,7 +982,7 @@ class ArchiveDbService {
       encoder.addFile(payloadFile, 'dept_payload.json');
       await payloadFile.delete();
 
-      final deptFolder = Directory(p.join(filesRootDir, safeTag));
+      final deptFolder = Directory(p.join(baseFilesDir, safeTag));
       if (await deptFolder.exists()) {
         await encoder.addDirectory(deptFolder, includeDirName: true);
       }
@@ -973,9 +997,111 @@ class ArchiveDbService {
     return zipPath;
   }
 
-  Future<String> restoreBackupZip(String zipFilePath) async {
+  Future<String> previewBackupZipIsolated(String zipFilePath) async {
+    await closePreviewBackup();
     final bytes = await File(zipFilePath).readAsBytes();
     final archive = ZipDecoder().decodeBytes(bytes);
+
+    Map<String, dynamic> meta = {'type': 'full'};
+    for (final file in archive) {
+      if (file.name == 'backup_meta.json' && file.isFile) {
+        meta = jsonDecode(utf8.decode(file.content as List<int>));
+      }
+    }
+
+    final sandboxDir = Directory(p.join(rootDir, 'Preview_Sandbox_${DateTime.now().millisecondsSinceEpoch}'));
+    await sandboxDir.create(recursive: true);
+    final sandboxFiles = Directory(p.join(sandboxDir.path, 'Archive_Files'));
+    await sandboxFiles.create(recursive: true);
+
+    if (meta['type'] == 'department') {
+      final targetDept = meta['department'].toString();
+      Map<String, dynamic>? payload;
+      for (final file in archive) {
+        if (file.name == 'dept_payload.json' && file.isFile) {
+          payload = jsonDecode(utf8.decode(file.content as List<int>));
+        } else if (file.isFile && file.name != 'backup_meta.json') {
+          final outFile = File(p.join(sandboxFiles.path, file.name));
+          await outFile.parent.create(recursive: true);
+          await outFile.writeAsBytes(file.content as List<int>);
+        }
+      }
+
+      final tempDbPath = p.join(sandboxDir.path, 'preview_dept.db');
+      final pDb = await openDatabase(
+        tempDbPath,
+        version: 6,
+        onCreate: (database, version) async {
+          await _createAllTables(database);
+          await _seedInitialData(database);
+        },
+      );
+
+      if (payload != null) {
+        await pDb.transaction((txn) async {
+          for (final s in (payload!['signals'] as List)) {
+            final map = Map<String, dynamic>.from(s)..remove('id');
+            final oldPath = (map['folder_path'] ?? '').toString();
+            if (oldPath.contains('Archive_Files')) {
+              final rel = oldPath.split('Archive_Files').last;
+              map['folder_path'] = '${sandboxFiles.path}$rel';
+            }
+            await txn.insert('signals', map, conflictAlgorithm: ConflictAlgorithm.replace);
+          }
+          for (final sp in (payload!['signal_persons'] as List)) {
+            final map = Map<String, dynamic>.from(sp)..remove('id');
+            await txn.insert('signal_persons', map);
+          }
+          for (final at in (payload!['attachments'] as List)) {
+            final map = Map<String, dynamic>.from(at)..remove('id');
+            final oldFile = (map['file_path'] ?? '').toString();
+            if (oldFile.contains('Archive_Files')) {
+              final rel = oldFile.split('Archive_Files').last;
+              map['file_path'] = '${sandboxFiles.path}$rel';
+            }
+            await txn.insert('attachments', map);
+          }
+          if (payload!['signal_status_history'] != null) {
+            for (final hi in (payload!['signal_status_history'] as List)) {
+              final map = Map<String, dynamic>.from(hi)..remove('id');
+              await txn.insert('signal_status_history', map);
+            }
+          }
+        });
+      }
+
+      previewDb = pDb;
+      previewDepartmentName = targetDept;
+      previewFileName = p.basename(zipFilePath);
+      previewFilesDir = sandboxFiles.path;
+      return 'تم فتح نسخة ($targetDept) في وضع المعاينة المستقلة بنجاح دون المساس بقاعدة بياناتك!';
+    } else {
+      String extractedDb = '';
+      for (final file in archive) {
+        if (!file.isFile || file.name == 'backup_meta.json') continue;
+        final outPath = file.name == 'watan_archive.db'
+            ? p.join(sandboxDir.path, 'preview_full.db')
+            : p.join(sandboxDir.path, file.name);
+        if (file.name == 'watan_archive.db') extractedDb = outPath;
+        final outFile = File(outPath);
+        await outFile.parent.create(recursive: true);
+        await outFile.writeAsBytes(file.content as List<int>);
+      }
+      if (extractedDb.isNotEmpty) {
+        previewDb = await openReadOnlyDatabase(extractedDb);
+        previewDepartmentName = 'نسخة شاملة (معاينة)';
+        previewFileName = p.basename(zipFilePath);
+        previewFilesDir = sandboxFiles.path;
+      }
+      return 'تم فتح النسخة الاحتياطية في وضع المعاينة المستقلة دون المساس ببياناتك!';
+    }
+  }
+
+  Future<String> restoreBackupZip(String zipFilePath) async {
+    await closePreviewBackup();
+    final bytes = await File(zipFilePath).readAsBytes();
+    final archive = ZipDecoder().decodeBytes(bytes);
+    final baseFilesDir = p.join(rootDir, 'Archive_Files');
 
     Map<String, dynamic> meta = {'type': 'full'};
     for (final file in archive) {
@@ -991,14 +1117,14 @@ class ArchiveDbService {
         if (file.name == 'dept_payload.json' && file.isFile) {
           payload = jsonDecode(utf8.decode(file.content as List<int>));
         } else if (file.isFile && file.name != 'backup_meta.json') {
-          final outFile = File(p.join(filesRootDir, file.name));
+          final outFile = File(p.join(baseFilesDir, file.name));
           await outFile.parent.create(recursive: true);
           await outFile.writeAsBytes(file.content as List<int>);
         }
       }
 
-      if (payload != null && db != null) {
-        await db!.transaction((txn) async {
+      if (payload != null && primaryDb != null) {
+        await primaryDb!.transaction((txn) async {
           final oldSignals = await txn.query('signals', where: 'department = ?', whereArgs: [targetDept]);
           for (final os in oldSignals) {
             final uid = os['signal_uid'].toString();
@@ -1030,9 +1156,9 @@ class ArchiveDbService {
       }
       return 'تم دمج وتحديث بيانات ($targetDept) بنجاح دون التأثير على باقي الأقسام!';
     } else {
-      if (db != null && db!.isOpen) {
-        await db!.close();
-        db = null;
+      if (primaryDb != null && primaryDb!.isOpen) {
+        await primaryDb!.close();
+        primaryDb = null;
       }
       for (final file in archive) {
         if (!file.isFile || file.name == 'backup_meta.json') continue;
