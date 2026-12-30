@@ -104,6 +104,57 @@ const List<String> kDefaultStatuses = [
   'خارج الاختصاص',
 ];
 
+const List<String> kSignalActionStatuses = kDefaultStatuses;
+
+const List<String> kClosedActionStatuses = [
+  'منجز',
+  'حفظ مؤقت',
+  'تنازل',
+  'تعهد',
+  'نشاط منجز',
+  'خارج الاختصاص',
+];
+
+const List<String> kExternalEntities = [
+  'النيابة العامة',
+  'الشرطة القضائية',
+  'الأمن الداخلي',
+  'المخابرات العامة',
+  'المحكمة المختصة',
+  'شكوى مواطن مباشرة',
+  'معلومة ميدانية',
+  'إدارة المباحث العامة',
+  'أخرى',
+];
+
+const List<String> kExhibitTypes = [
+  'لا يوجد مبرزات',
+  'هاتف محمول / شريحة اتصال',
+  'جهاز حاسوب / وحدة تخزين',
+  'مبلغ مالي / مصوغات',
+  'سلاح ناري / ذخيرة',
+  'أداة حادة / أداة جريمة',
+  'مواد مخدرة',
+  'مركبة / دراجة نارية',
+  'مستندات / أوراق رسمية',
+  'مبرزات ومضبوطات أخرى',
+];
+
+bool isFuzzyArabicMatch(String query, String target) {
+  String norm(String s) => s
+      .replaceAll(RegExp(r'[أإآ]'), 'ا')
+      .replaceAll('ة', 'ه')
+      .replaceAll('ى', 'ي')
+      .replaceAll(RegExp(r'[\u064B-\u065F]'), '')
+      .trim()
+      .toLowerCase();
+  final nq = norm(query);
+  final nt = norm(target);
+  if (nq.isEmpty) return true;
+  if (nt.contains(nq)) return true;
+  final parts = nq.split(RegExp(r'\s+'));
+  return parts.every((part) => nt.contains(part));
+}
 class ArchiveDbService {
   ArchiveDbService._();
   static final ArchiveDbService instance = ArchiveDbService._();
@@ -118,6 +169,8 @@ class ArchiveDbService {
   bool isStandardCriminalDepartment(String dept) {
     return kDefaultCriminalDepartments.contains(dept.trim());
   }
+
+  Future<void> initDatabase() => initAll();
 
   Future<void> initAll() async {
     appRootDir = await getApplicationDocumentsDirectory();
@@ -134,17 +187,13 @@ class ArchiveDbService {
     final dbPath = p.join(appRootDir.path, 'watan_archive.db');
     db = await openDatabase(
       dbPath,
-      version: 6,
+      version: 7,
       onCreate: (database, version) async {
         await _createAllTables(database);
         await _seedInitialData(database);
       },
       onUpgrade: (database, oldVersion, newVersion) async {
-        if (oldVersion < 2) await _upgradeToV2(database);
-        if (oldVersion < 3) await _upgradeToV3(database);
-        if (oldVersion < 4) await _upgradeToV4(database);
-        if (oldVersion < 5) await _upgradeToV5(database);
-        if (oldVersion < 6) await _upgradeToV6(database);
+        if (oldVersion < 7) await _upgradeToV7(database);
       },
     );
     await autoDiscoverAndConnectCivilRegistry();
@@ -194,9 +243,17 @@ class ArchiveDbService {
     ''');
 
     await database.execute('''
+      CREATE TABLE person_roles (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        role_name TEXT UNIQUE NOT NULL
+      )
+    ''');
+
+    await database.execute('''
       CREATE TABLE officers (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        id_number TEXT UNIQUE NOT NULL,
+        officer_id TEXT UNIQUE NOT NULL,
+        id_number TEXT DEFAULT '',
         full_name TEXT NOT NULL,
         workplace TEXT DEFAULT ''
       )
@@ -206,6 +263,7 @@ class ArchiveDbService {
       CREATE TABLE users (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT UNIQUE NOT NULL,
+        display_name TEXT DEFAULT '',
         password_hash TEXT NOT NULL,
         pattern_hash TEXT DEFAULT '',
         biometric_enabled INTEGER DEFAULT 0,
@@ -231,55 +289,73 @@ class ArchiveDbService {
         department TEXT NOT NULL,
         main_category TEXT NOT NULL,
         sub_category TEXT NOT NULL,
+        task_type TEXT DEFAULT '',
+        external_entity TEXT DEFAULT '',
         subject TEXT NOT NULL,
         details TEXT DEFAULT '',
         seized_items TEXT DEFAULT '',
+        attached_exhibits TEXT DEFAULT '',
         custom_fields_json TEXT DEFAULT '{}',
         status TEXT NOT NULL,
+        status_updated_at TEXT DEFAULT '',
         assignment_date TEXT NOT NULL,
+        incident_date TEXT DEFAULT '',
+        incident_location TEXT DEFAULT '',
+        assigned_officer_name TEXT DEFAULT '',
+        assigned_officer_id TEXT DEFAULT '',
+        due_date TEXT DEFAULT '',
+        notes TEXT DEFAULT '',
+        folder_path TEXT DEFAULT '',
         created_by TEXT NOT NULL,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
-        record_hash TEXT NOT NULL
+        record_hash TEXT DEFAULT ''
       )
     ''');
 
     await database.execute('''
       CREATE TABLE signal_persons (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        signal_id INTEGER NOT NULL,
-        role_type TEXT NOT NULL,
-        id_number TEXT NOT NULL,
+        signal_id INTEGER DEFAULT 0,
+        signal_uid TEXT DEFAULT '',
+        person_id TEXT DEFAULT '',
+        id_number TEXT DEFAULT '',
         full_name TEXT NOT NULL,
-        phone TEXT DEFAULT '',
+        governorate TEXT DEFAULT '',
         address TEXT DEFAULT '',
-        notes TEXT DEFAULT '',
-        FOREIGN KEY (signal_id) REFERENCES signals(id) ON DELETE CASCADE
+        mobile TEXT DEFAULT '',
+        phone TEXT DEFAULT '',
+        person_role TEXT DEFAULT '',
+        role_type TEXT DEFAULT '',
+        notes TEXT DEFAULT ''
       )
     ''');
 
     await database.execute('''
       CREATE TABLE signal_attachments (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        signal_id INTEGER NOT NULL,
-        file_name TEXT NOT NULL,
-        stored_rel_path TEXT NOT NULL,
-        file_type TEXT NOT NULL,
-        added_by TEXT NOT NULL,
-        added_at TEXT NOT NULL,
-        FOREIGN KEY (signal_id) REFERENCES signals(id) ON DELETE CASCADE
+        signal_id INTEGER DEFAULT 0,
+        signal_uid TEXT DEFAULT '',
+        custom_name TEXT DEFAULT '',
+        file_name TEXT DEFAULT '',
+        file_path TEXT DEFAULT '',
+        stored_rel_path TEXT DEFAULT '',
+        file_type TEXT DEFAULT '',
+        added_by TEXT DEFAULT '',
+        created_at TEXT DEFAULT '',
+        added_at TEXT DEFAULT ''
       )
     ''');
 
     await database.execute('''
-      CREATE TABLE signal_actions (
+      CREATE TABLE signal_status_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        signal_id INTEGER NOT NULL,
-        action_text TEXT NOT NULL,
-        new_status TEXT NOT NULL,
+        signal_id INTEGER DEFAULT 0,
+        signal_uid TEXT NOT NULL,
+        status_name TEXT NOT NULL,
         performed_by TEXT NOT NULL,
-        performed_at TEXT NOT NULL,
-        FOREIGN KEY (signal_id) REFERENCES signals(id) ON DELETE CASCADE
+        action_time TEXT NOT NULL,
+        notes TEXT DEFAULT ''
       )
     ''');
 
@@ -298,6 +374,13 @@ class ArchiveDbService {
   Future<void> _seedInitialData(Database database) async {
     for (final d in kDefaultDepartments) {
       await database.insert('departments', {'name': d}, conflictAlgorithm: ConflictAlgorithm.ignore);
+      if (!isStandardCriminalDepartment(d)) {
+        await database.insert(
+          'dept_custom_categories',
+          {'department': d, 'main_category': d, 'sub_name': 'مهمة / معاملة عامة'},
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
     }
 
     for (final entry in kDefaultCategories.entries) {
@@ -311,8 +394,13 @@ class ArchiveDbService {
       }
     }
 
+    for (final role in ['مشتبه به', 'شاكي / مبلغ', 'شاهد', 'مطلوب', 'طرف ذو علاقة', 'مستفيد / مراجع']) {
+      await database.insert('person_roles', {'role_name': role}, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+
     await database.insert('users', {
       'username': 'admin',
+      'display_name': 'المدير العام',
       'password_hash': sha256Text('123456'),
       'pattern_hash': '',
       'biometric_enabled': 0,
@@ -329,58 +417,94 @@ class ArchiveDbService {
     });
   }
 
-  Future<void> _upgradeToV2(Database database) async {
-    try {
-      await database.execute("ALTER TABLE signals ADD COLUMN seized_items TEXT DEFAULT ''");
-    } catch (_) {}
+  Future<void> _upgradeToV7(Database database) async {
+    final alterStatements = [
+      "ALTER TABLE users ADD COLUMN display_name TEXT DEFAULT ''",
+      "ALTER TABLE users ADD COLUMN can_classify INTEGER DEFAULT 1",
+      "ALTER TABLE officers ADD COLUMN officer_id TEXT DEFAULT ''",
+      "ALTER TABLE officers ADD COLUMN id_number TEXT DEFAULT ''",
+      "ALTER TABLE officers ADD COLUMN workplace TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN task_type TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN external_entity TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN attached_exhibits TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN custom_fields_json TEXT DEFAULT '{}'",
+      "ALTER TABLE signals ADD COLUMN status_updated_at TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN incident_date TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN incident_location TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN assigned_officer_name TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN assigned_officer_id TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN due_date TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN notes TEXT DEFAULT ''",
+      "ALTER TABLE signals ADD COLUMN folder_path TEXT DEFAULT ''",
+      "ALTER TABLE signal_persons ADD COLUMN signal_uid TEXT DEFAULT ''",
+      "ALTER TABLE signal_persons ADD COLUMN person_id TEXT DEFAULT ''",
+      "ALTER TABLE signal_persons ADD COLUMN governorate TEXT DEFAULT ''",
+      "ALTER TABLE signal_persons ADD COLUMN mobile TEXT DEFAULT ''",
+      "ALTER TABLE signal_persons ADD COLUMN person_role TEXT DEFAULT ''",
+      "ALTER TABLE signal_attachments ADD COLUMN signal_uid TEXT DEFAULT ''",
+      "ALTER TABLE signal_attachments ADD COLUMN custom_name TEXT DEFAULT ''",
+      "ALTER TABLE signal_attachments ADD COLUMN file_path TEXT DEFAULT ''",
+      "ALTER TABLE signal_attachments ADD COLUMN created_at TEXT DEFAULT ''",
+    ];
+    for (final sql in alterStatements) {
+      try {
+        await database.execute(sql);
+      } catch (_) {}
+    }
+
+    await database.execute(
+      'CREATE TABLE IF NOT EXISTS person_roles (id INTEGER PRIMARY KEY AUTOINCREMENT, role_name TEXT UNIQUE NOT NULL)',
+    );
+    for (final role in ['مشتبه به', 'شاكي / مبلغ', 'شاهد', 'مطلوب', 'طرف ذو علاقة', 'مستفيد / مراجع']) {
+      await database.insert('person_roles', {'role_name': role}, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+
+    await database.execute(
+      'CREATE TABLE IF NOT EXISTS dept_custom_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, department TEXT NOT NULL, main_category TEXT NOT NULL, sub_name TEXT NOT NULL, UNIQUE(department, main_category, sub_name))',
+    );
+    await database.execute(
+      'CREATE TABLE IF NOT EXISTS dept_custom_fields (id INTEGER PRIMARY KEY AUTOINCREMENT, department TEXT NOT NULL, field_label TEXT NOT NULL, UNIQUE(department, field_label))',
+    );
+    await database.execute(
+      'CREATE TABLE IF NOT EXISTS signal_status_history (id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER DEFAULT 0, signal_uid TEXT NOT NULL, status_name TEXT NOT NULL, performed_by TEXT NOT NULL, action_time TEXT NOT NULL, notes TEXT DEFAULT \'\')',
+    );
+
+    for (final d in kDefaultDepartments) {
+      if (!isStandardCriminalDepartment(d)) {
+        await database.insert(
+          'dept_custom_categories',
+          {'department': d, 'main_category': d, 'sub_name': 'مهمة / معاملة عامة'},
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+      }
+    }
   }
 
-  Future<void> _upgradeToV3(Database database) async {
-    try {
-      await database.execute('''
-        CREATE TABLE IF NOT EXISTS officers (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          id_number TEXT UNIQUE NOT NULL,
-          full_name TEXT NOT NULL,
-          workplace TEXT DEFAULT ''
-        )
-      ''');
-    } catch (_) {}
+  Future<Directory> createSignalArchiveFolder(String department, String folderLabel) async {
+    final safeDept = department.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final safeLabel = folderLabel.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final dir = Directory(p.join(attachmentsDir.path, safeDept, '${DateTime.now().millisecondsSinceEpoch}_$safeLabel'));
+    if (!await dir.exists()) {
+      await dir.create(recursive: true);
+    }
+    return dir;
   }
 
-  Future<void> _upgradeToV4(Database database) async {
-    try {
-      await database.execute("ALTER TABLE officers ADD COLUMN workplace TEXT DEFAULT ''");
-    } catch (_) {}
-  }
-
-  Future<void> _upgradeToV5(Database database) async {
-    try {
-      await database.execute('ALTER TABLE users ADD COLUMN can_classify INTEGER DEFAULT 1');
-    } catch (_) {}
-  }
-
-  Future<void> _upgradeToV6(Database database) async {
-    try {
-      await database.execute('''
-        CREATE TABLE IF NOT EXISTS dept_custom_categories (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          department TEXT NOT NULL,
-          main_category TEXT NOT NULL,
-          sub_name TEXT NOT NULL,
-          UNIQUE(department, main_category, sub_name)
-        )
-      ''');
-      await database.execute('''
-        CREATE TABLE IF NOT EXISTS dept_custom_fields (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          department TEXT NOT NULL,
-          field_label TEXT NOT NULL,
-          UNIQUE(department, field_label)
-        )
-      ''');
-      await database.execute("ALTER TABLE signals ADD COLUMN custom_fields_json TEXT DEFAULT '{}'");
-    } catch (_) {}
+  Future<void> recordSignalStatusAction({
+    required String signalUid,
+    required String statusName,
+    required String performedBy,
+    required String actionTime,
+    String notes = '',
+  }) async {
+    if (db == null) return;
+    await db!.insert('signal_status_history', {
+      'signal_uid': signalUid,
+      'status_name': statusName,
+      'performed_by': performedBy,
+      'action_time': actionTime,
+      'notes': notes,
+    });
   }
 
   Future<Map<String, dynamic>> importOfficersExcel(String excelPath) async {
@@ -419,7 +543,7 @@ class ArchiveDbService {
           if (fullName.isEmpty) continue;
           await txn.insert(
             'officers',
-            {'id_number': idNum, 'full_name': fullName, 'workplace': workplace},
+            {'officer_id': idNum, 'id_number': idNum, 'full_name': fullName, 'workplace': workplace},
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
           imported++;
@@ -436,7 +560,6 @@ class ArchiveDbService {
       return {'ok': false, 'message': 'تعذر قراءة ملف الإكسل: $e'};
     }
   }
-
   Future<void> autoDiscoverAndConnectCivilRegistry() async {
     try {
       final candidates = <String>[
@@ -500,17 +623,78 @@ class ArchiveDbService {
     connectedCivilPath = null;
   }
 
-  Future<List<Map<String, dynamic>>> lookupCivilById(String idNumber) async {
+  Future<List<Map<String, dynamic>>> searchPersonsInCivilRegistry(String query) async {
+    final out = <Map<String, dynamic>>[];
+    final q = query.trim();
+    if (q.isEmpty || civilDb == null || !civilDb!.isOpen) return out;
+
+    final tables = await civilDb!.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'",
+    );
+    for (final t in tables) {
+      final tName = t['name'].toString();
+      final colsInfo = await civilDb!.rawQuery('PRAGMA table_info("$tName")');
+      final colNames = colsInfo.map((c) => c['name'].toString()).toList();
+      if (colNames.isEmpty) continue;
+
+      final whereClause = colNames.map((c) => 'CAST("$c" AS TEXT) LIKE ?').join(' OR ');
+      final args = List.filled(colNames.length, '%$q%');
+      final rows = await civilDb!.rawQuery('SELECT * FROM "$tName" WHERE $whereClause LIMIT 20', args);
+
+      for (final row in rows) {
+        String idVal = '';
+        String fullName = '';
+        String govVal = '';
+        String mobVal = '';
+        String motherVal = '';
+
+        for (final entry in row.entries) {
+          final k = entry.key.toLowerCase();
+          final v = (entry.value ?? '').toString().trim();
+          if (v.isEmpty) continue;
+          if (idVal.isEmpty && (k.contains('id') || k.contains('هوية') || RegExp(r'^\d{8,10}$').hasMatch(v))) {
+            idVal = v;
+          } else if (k.contains('mother') || k.contains('ام') || k.contains('الأم')) {
+            motherVal = v;
+          } else if (k.contains('mob') || k.contains('tel') || k.contains('phone') || k.contains('جوال') || k.contains('هاتف')) {
+            mobVal = v;
+          } else if (k.contains('gov') || k.contains('city') || k.contains('addr') || k.contains('محافظ') || k.contains('سكن') || k.contains('عنوان')) {
+            govVal = govVal.isEmpty ? v : '$govVal - $v';
+          } else if (k.contains('name') || k.contains('اسم') || k.contains('fname') || k.contains('full')) {
+            fullName = fullName.isEmpty ? v : '$fullName $v';
+          }
+        }
+        if (fullName.isEmpty) {
+          fullName = row.values.map((e) => (e ?? '').toString().trim()).where((v) => v.isNotEmpty && v != idVal).take(4).join(' ');
+        }
+        out.add({
+          'id': idVal.isEmpty ? q : idVal,
+          'full_name': fullName,
+          'governorate': govVal,
+          'mobile': mobVal,
+          'mother_name': motherVal,
+        });
+      }
+    }
+    return out;
+  }
+
+  Future<List<Map<String, dynamic>>> lookupCivilById(String query) async {
     final results = <Map<String, dynamic>>[];
-    final q = idNumber.trim();
+    final q = query.trim();
     if (q.isEmpty) return results;
 
     if (db != null && db!.isOpen) {
-      final offRows = await db!.query('officers', where: 'id_number = ?', whereArgs: [q], limit: 5);
+      final offRows = await db!.query(
+        'officers',
+        where: 'id_number LIKE ? OR full_name LIKE ?',
+        whereArgs: ['%$q%', '%$q%'],
+        limit: 10,
+      );
       for (final r in offRows) {
         results.add({
           'source': 'سجل الضباط (إكسل)',
-          'id_number': r['id_number']?.toString() ?? q,
+          'id_number': r['id_number']?.toString() ?? '',
           'full_name': r['full_name']?.toString() ?? '',
           'workplace': r['workplace']?.toString() ?? '',
           'raw': r,
@@ -518,86 +702,17 @@ class ArchiveDbService {
       }
     }
 
-    if (civilDb != null && civilDb!.isOpen) {
-      final tables = await civilDb!.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'",
-      );
-      for (final t in tables) {
-        final tName = t['name'].toString();
-        final colsInfo = await civilDb!.rawQuery('PRAGMA table_info("$tName")');
-        final colNames = colsInfo.map((c) => c['name'].toString()).toList();
-        if (colNames.isEmpty) continue;
-
-        final whereClause = colNames.map((c) => 'CAST("$c" AS TEXT) = ?').join(' OR ');
-        final args = List.filled(colNames.length, q);
-        final rows = await civilDb!.rawQuery('SELECT * FROM "$tName" WHERE $whereClause LIMIT 10', args);
-
-        for (final row in rows) {
-          String detectedName = '';
-          String detectedAddress = '';
-          for (final entry in row.entries) {
-            final k = entry.key.toLowerCase();
-            final v = (entry.value ?? '').toString().trim();
-            if (v.isEmpty || v == q) continue;
-            if (k.contains('name') || k.contains('اسم') || k.contains('fname') || k.contains('full')) {
-              detectedName = detectedName.isEmpty ? v : '$detectedName $v';
-            } else if (k.contains('addr') || k.contains('city') || k.contains('عنوان') || k.contains('سكن') || k.contains('منطقة')) {
-              detectedAddress = detectedAddress.isEmpty ? v : '$detectedAddress - $v';
-            }
-          }
-          if (detectedName.isEmpty) {
-            final textVals = row.values
-                .map((e) => (e ?? '').toString().trim())
-                .where((v) => v.isNotEmpty && v != q && !RegExp(r'^\d+$').hasMatch(v))
-                .toList();
-            if (textVals.isNotEmpty) detectedName = textVals.take(4).join(' ');
-          }
-
-          results.add({
-            'source': 'السجل المدني ($tName)',
-            'id_number': q,
-            'full_name': detectedName,
-            'address': detectedAddress,
-            'raw': row,
-          });
-        }
-      }
+    final civilMatches = await searchPersonsInCivilRegistry(q);
+    for (final c in civilMatches) {
+      results.add({
+        'source': 'السجل المدني',
+        'id_number': c['id']?.toString() ?? '',
+        'full_name': c['full_name']?.toString() ?? '',
+        'address': c['governorate']?.toString() ?? '',
+        'raw': c,
+      });
     }
-
     return results;
-  }
-
-  Future<String> saveEncryptedAttachment(File sourceFile) async {
-    final ext = p.extension(sourceFile.path);
-    final uniqueName = '${DateTime.now().millisecondsSinceEpoch}_${sha256Text(sourceFile.path).substring(0, 8)}$ext.enc';
-    final destFile = File(p.join(attachmentsDir.path, uniqueName));
-    final bytes = await sourceFile.readAsBytes();
-    final keyBytes = utf8.encode('WATAN_ARCHIVE_2026_KEY_991');
-    final out = List<int>.generate(bytes.length, (i) => bytes[i] ^ keyBytes[i % keyBytes.length]);
-    await destFile.writeAsBytes(out, flush: true);
-    return uniqueName;
-  }
-
-  Future<File> openDecryptedAttachment(String storedRelPath, String originalName) async {
-    final encFile = File(p.join(attachmentsDir.path, storedRelPath));
-    final outFile = File(p.join(tempDecryptedDir.path, '${DateTime.now().millisecondsSinceEpoch}_$originalName'));
-    if (!await encFile.exists()) return outFile;
-    final bytes = await encFile.readAsBytes();
-    final keyBytes = utf8.encode('WATAN_ARCHIVE_2026_KEY_991');
-    final out = List<int>.generate(bytes.length, (i) => bytes[i] ^ keyBytes[i % keyBytes.length]);
-    await outFile.writeAsBytes(out, flush: true);
-    return outFile;
-  }
-
-  String computeSignalHash({
-    required String signalNumber,
-    required String department,
-    required String mainCategory,
-    required String subCategory,
-    required String subject,
-    required String status,
-  }) {
-    return sha256Text('$signalNumber|$department|$mainCategory|$subCategory|$subject|$status');
   }
 
   Future<void> logAudit(String username, String dept, String actionType, String targetInfo) async {
@@ -610,7 +725,6 @@ class ArchiveDbService {
       'created_at': DateTime.now().toIso8601String(),
     });
   }
-
   Future<String> exportBackupZip({String specificDepartment = 'جميع الأقسام'}) async {
     final archive = Archive();
     final filterAll = specificDepartment == 'جميع الأقسام';
@@ -619,18 +733,18 @@ class ArchiveDbService {
         ? await db!.query('signals')
         : await db!.query('signals', where: 'department = ?', whereArgs: [specificDepartment]);
 
-    final signalIds = signals.map((s) => s['id'] as int).toList();
+    final uids = signals.map((s) => s['signal_uid'].toString()).toList();
     final persons = <Map<String, dynamic>>[];
     final attachments = <Map<String, dynamic>>[];
     final actions = <Map<String, dynamic>>[];
 
-    for (final sid in signalIds) {
-      persons.addAll(await db!.query('signal_persons', where: 'signal_id = ?', whereArgs: [sid]));
-      attachments.addAll(await db!.query('signal_attachments', where: 'signal_id = ?', whereArgs: [sid]));
-      actions.addAll(await db!.query('signal_actions', where: 'signal_id = ?', whereArgs: [sid]));
+    for (final uid in uids) {
+      persons.addAll(await db!.query('signal_persons', where: 'signal_uid = ?', whereArgs: [uid]));
+      attachments.addAll(await db!.query('signal_attachments', where: 'signal_uid = ?', whereArgs: [uid]));
+      actions.addAll(await db!.query('signal_status_history', where: 'signal_uid = ?', whereArgs: [uid]));
     }
 
-    final payload = {
+    final payload = <String, dynamic>{
       'exported_at': DateTime.now().toIso8601String(),
       'department_scope': specificDepartment,
       'departments': await db!.query('departments'),
@@ -642,18 +756,20 @@ class ArchiveDbService {
       'signals': signals,
       'signal_persons': persons,
       'signal_attachments': attachments,
-      'signal_actions': actions,
+      'signal_status_history': actions,
     };
 
     final jsonBytes = utf8.encode(jsonEncode(payload));
     archive.addFile(ArchiveFile('archive_data.json', jsonBytes.length, jsonBytes));
 
     for (final att in attachments) {
-      final rel = att['stored_rel_path'].toString();
-      final f = File(p.join(attachmentsDir.path, rel));
-      if (await f.exists()) {
-        final fb = await f.readAsBytes();
-        archive.addFile(ArchiveFile('attachments/$rel', fb.length, fb));
+      final fPath = att['file_path'].toString();
+      if (fPath.isNotEmpty) {
+        final f = File(fPath);
+        if (await f.exists()) {
+          final fb = await f.readAsBytes();
+          archive.addFile(ArchiveFile('attachments/${p.basename(fPath)}', fb.length, fb));
+        }
       }
     }
 
@@ -670,6 +786,7 @@ class ArchiveDbService {
     final bytes = await File(zipPath).readAsBytes();
     final archive = ZipDecoder().decodeBytes(bytes);
 
+    final restoredFilesMap = <String, String>{};
     ArchiveFile? jsonFile;
     for (final file in archive) {
       if (file.name == 'archive_data.json') {
@@ -678,6 +795,7 @@ class ArchiveDbService {
         final fname = p.basename(file.name);
         final outF = File(p.join(attachmentsDir.path, fname));
         await outF.writeAsBytes(file.content as List<int>, flush: true);
+        restoredFilesMap[fname] = outF.path;
       }
     }
 
@@ -686,85 +804,72 @@ class ArchiveDbService {
     }
 
     final data = jsonDecode(utf8.decode(jsonFile.content as List<int>)) as Map<String, dynamic>;
-    final sigList = (data['signals'] as List? ?? []).cast<Map<String, dynamic>>();
-    final perList = (data['signal_persons'] as List? ?? []).cast<Map<String, dynamic>>();
-    final attList = (data['signal_attachments'] as List? ?? []).cast<Map<String, dynamic>>();
-    final actList = (data['signal_actions'] as List? ?? []).cast<Map<String, dynamic>>();
+    final sigList = (data['signals'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+    final perList = (data['signal_persons'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+    final attList = (data['signal_attachments'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+    final actList = (data['signal_status_history'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
 
     int mergedCount = 0;
 
     await db!.transaction((txn) async {
-      for (final d in (data['departments'] as List? ?? [])) {
+      for (final d in (data['departments'] as List<dynamic>? ?? [])) {
         await txn.insert('departments', {'name': d['name']}, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
-      for (final c in (data['main_categories'] as List? ?? [])) {
+      for (final c in (data['main_categories'] as List<dynamic>? ?? [])) {
         await txn.insert('main_categories', {'name': c['name']}, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
-      for (final sc in (data['sub_categories'] as List? ?? [])) {
+      for (final sc in (data['sub_categories'] as List<dynamic>? ?? [])) {
         await txn.insert(
           'sub_categories',
           {'main_category': sc['main_category'], 'sub_name': sc['sub_name']},
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
       }
-      for (final dc in (data['dept_custom_categories'] as List? ?? [])) {
+      for (final dc in (data['dept_custom_categories'] as List<dynamic>? ?? [])) {
         await txn.insert(
           'dept_custom_categories',
           {'department': dc['department'], 'main_category': dc['main_category'], 'sub_name': dc['sub_name']},
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
       }
-      for (final df in (data['dept_custom_fields'] as List? ?? [])) {
+      for (final df in (data['dept_custom_fields'] as List<dynamic>? ?? [])) {
         await txn.insert(
           'dept_custom_fields',
           {'department': df['department'], 'field_label': df['field_label']},
           conflictAlgorithm: ConflictAlgorithm.ignore,
         );
       }
-      for (final off in (data['officers'] as List? ?? [])) {
-        await txn.insert(
-          'officers',
-          {
-            'id_number': off['id_number'],
-            'full_name': off['full_name'],
-            'workplace': off['workplace'] ?? '',
-          },
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
-      }
 
       for (final s in sigList) {
         final uid = s['signal_uid'].toString();
-        final oldId = s['id'] as int;
         final existing = await txn.query('signals', where: 'signal_uid = ?', whereArgs: [uid]);
         final rowMap = Map<String, dynamic>.from(s)..remove('id');
         rowMap.putIfAbsent('custom_fields_json', () => '{}');
 
-        int newSignalId;
         if (existing.isNotEmpty) {
-          newSignalId = existing.first['id'] as int;
-          await txn.update('signals', rowMap, where: 'id = ?', whereArgs: [newSignalId]);
-          await txn.delete('signal_persons', where: 'signal_id = ?', whereArgs: [newSignalId]);
-          await txn.delete('signal_attachments', where: 'signal_id = ?', whereArgs: [newSignalId]);
-          await txn.delete('signal_actions', where: 'signal_id = ?', whereArgs: [newSignalId]);
+          await txn.update('signals', rowMap, where: 'signal_uid = ?', whereArgs: [uid]);
+          await txn.delete('signal_persons', where: 'signal_uid = ?', whereArgs: [uid]);
+          await txn.delete('signal_attachments', where: 'signal_uid = ?', whereArgs: [uid]);
+          await txn.delete('signal_status_history', where: 'signal_uid = ?', whereArgs: [uid]);
         } else {
-          newSignalId = await txn.insert('signals', rowMap);
+          await txn.insert('signals', rowMap);
         }
 
-        for (final pItem in perList.where((x) => x['signal_id'] == oldId)) {
+        for (final pItem in perList.where((x) => x['signal_uid'] == uid)) {
           final pm = Map<String, dynamic>.from(pItem)..remove('id');
-          pm['signal_id'] = newSignalId;
           await txn.insert('signal_persons', pm);
         }
-        for (final aItem in attList.where((x) => x['signal_id'] == oldId)) {
+        for (final aItem in attList.where((x) => x['signal_uid'] == uid)) {
           final am = Map<String, dynamic>.from(aItem)..remove('id');
-          am['signal_id'] = newSignalId;
+          final base = p.basename(am['file_path'].toString());
+          if (restoredFilesMap.containsKey(base)) {
+            am['file_path'] = restoredFilesMap[base];
+          }
           await txn.insert('signal_attachments', am);
         }
-        for (final acItem in actList.where((x) => x['signal_id'] == oldId)) {
+        for (final acItem in actList.where((x) => x['signal_uid'] == uid)) {
           final acm = Map<String, dynamic>.from(acItem)..remove('id');
-          acm['signal_id'] = newSignalId;
-          await txn.insert('signal_actions', acm);
+          await txn.insert('signal_status_history', acm);
         }
         mergedCount++;
       }
