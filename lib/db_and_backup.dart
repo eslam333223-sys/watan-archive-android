@@ -1,100 +1,102 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:archive/archive.dart';
-import 'package:crypto/crypto.dart';
+import 'package:archive/archive_io.dart';
 import 'package:excel/excel.dart' as xl;
+import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
+import 'security_and_license.dart';
 
-String sha256Text(String raw) {
-  return sha256.convert(utf8.encode(raw)).toString();
+String normalizeArabicName(String input) {
+  var s = input.trim();
+  s = s.replaceAll(RegExp(r'[\u064B-\u065F\u0670\u0640]'), '');
+  s = s.replaceAll(RegExp(r'[أإآٱؤئء]'), 'ا');
+  s = s.replaceAll('ة', 'ه');
+  s = s.replaceAll('ي', 'ى');
+  s = s.replaceAll(RegExp(r'\s+'), '');
+  return s.toLowerCase();
+}
+
+String sqlNormalizeColumn(String colName) {
+  return "REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(TRIM(COALESCE($colName,'')), ' ', ''), 'أ', 'ا'), 'إ', 'ا'), 'آ', 'ا'), 'ؤ', 'ا'), 'ئ', 'ا'), 'ة', 'ه'), 'ي', 'ى'), 'ـ', '')";
+}
+
+int levenshteinDistance(String a, String b) {
+  if (a.isEmpty) return b.length;
+  if (b.isEmpty) return a.length;
+  final prev = List<int>.generate(b.length + 1, (i) => i);
+  final curr = List<int>.filled(b.length + 1, 0);
+  for (int i = 0; i < a.length; i++) {
+    curr[0] = i + 1;
+    for (int j = 0; j < b.length; j++) {
+      final cost = a[i] == b[j] ? 0 : 1;
+      final del = prev[j + 1] + 1;
+      final ins = curr[j] + 1;
+      final sub = prev[j] + cost;
+      curr[j + 1] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+    }
+    for (int j = 0; j <= b.length; j++) {
+      prev[j] = curr[j];
+    }
+  }
+  return prev[b.length];
+}
+
+bool isFuzzyArabicMatch(String query, String target) {
+  final nq = normalizeArabicName(query);
+  final nt = normalizeArabicName(target);
+  if (nq.isEmpty) return true;
+  if (nt.contains(nq)) return true;
+
+  final maxErrors = nq.length <= 4 ? 1 : (nq.length <= 8 ? 2 : 3);
+  if (levenshteinDistance(nq, nt) <= maxErrors) return true;
+
+  if (nt.length > nq.length) {
+    final stepLen = nq.length;
+    for (int i = 0; i <= nt.length - stepLen; i++) {
+      final sub = nt.substring(i, i + stepLen);
+      if (levenshteinDistance(nq, sub) <= maxErrors) return true;
+    }
+  }
+  return false;
 }
 
 const List<String> kDefaultDepartments = [
   'المدير العام',
   'نائب المدير العام',
   'قسم الإدارة',
+  'قسم المعلومات',
   'قسم العمليات',
   'قسم التحقيق',
-  'قسم المعلومات',
   'قسم التحري والمرشدين',
-  'قسم الشؤون الإدارية والمالية',
+  'قسم الشئون الإدارية والمالية',
   'قسم التموين',
   'قسم المؤسسات',
   'قسم الطبية',
+  'قسم الجرائم الالكترونية',
   'قسم المرور',
   'قسم المعابر والموانئ',
-  'قسم السياحة والإيواء',
-  'قسم الجرائم الإلكترونية',
+  'قسم السياحة والايواء',
   'قسم معسكر جباليا',
   'قسم جباليا النزلة',
   'قسم بيت لاهيا',
   'قسم بيت حانون',
 ];
 
-const List<String> kDefaultCriminalDepartments = [
+const List<String> kCriminalDepartments = [
   'المدير العام',
   'نائب المدير العام',
   'قسم الإدارة',
   'قسم المعلومات',
   'قسم التحقيق',
-  'قسم الجرائم الإلكترونية',
+  'قسم الجرائم الالكترونية',
   'قسم معسكر جباليا',
   'قسم جباليا النزلة',
   'قسم بيت لاهيا',
   'قسم بيت حانون',
 ];
 
-const Map<String, List<String>> kDefaultCategories = {
-  'جرائم سرقة واعتداء على المال': [
-    'سرقة من منزل أو محل تجاري',
-    'سرقة مركبة أو دراجة نارية',
-    'نشل أو سرقة بالإكراه',
-    'نصب واحتيال وخيانة أمانة',
-    'إتلاف وتخريب ممتلكات عامة أو خاصة',
-    'تعدٍ على أراضٍ وعقارات',
-  ],
-  'جرائم اعتداء على الأشخاص': [
-    'قتل عمد أو شبه عمد',
-    'شروع في القتل',
-    'إيذاء بليغ أو عاهة مستديمة',
-    'مشاجرة جماعية واعتداء بالضرب',
-    'تهديد وابتزاز وتشهير',
-    'خطف أو حجز حرية',
-  ],
-  'جرائم أمنية ومعلوماتية': [
-    'ابتزاز إلكتروني وتهديد عبر الشبكة',
-    'اختراق حسابات وأنظمة معلوماتية',
-    'انتحال شخصية أو صفة رسمية',
-    'نشر شائعات وتحريض يمس الأمن العام',
-    'حيازة أسلحة أو ذخائر أو متفجرات بدون ترخيص',
-    'معلومة أمنية واردة للمتابعة',
-  ],
-  'مخدرات ومؤثرات عقلية': [
-    'حيازة مواد مخدرة بقصد التعاطي',
-    'ترويج واتجار بالمواد المخدرة',
-    'تهريب ونقل مؤثرات عقلية',
-  ],
-  'قضايا الآداب العامة والأسرة': [
-    'قضايا أخلاقية وآداب عامة',
-    'عنف أسري واعتداء على قاصر',
-    'تغيب وهروب من المنزل',
-  ],
-  'مخالفات إدارية وتنظيمية': [
-    'مخالفة أنظمة البلديات والأسواق',
-    'مخالفة شروط الترخيص والمهن',
-    'مخالفة أنظمة السير والمرور',
-    'تنفيذ مذكرة قضائية أو إحضار',
-  ],
-  'حوادث وطوارئ': [
-    'حريق أو تماس كهربائي',
-    'حادث سقوط أو غرق أو وفاة طبيعية',
-    'فقدان أوراق ثبوتية أو مقتنيات',
-  ],
-};
-
-const List<String> kDefaultStatuses = [
+const List<String> kSignalActionStatuses = [
   'قيد العمل',
   'منجز',
   'حفظ مؤقت',
@@ -104,169 +106,317 @@ const List<String> kDefaultStatuses = [
   'خارج الاختصاص',
 ];
 
-const List<String> kSignalActionStatuses = kDefaultStatuses;
-
 const List<String> kClosedActionStatuses = [
   'منجز',
-  'حفظ مؤقت',
   'تنازل',
   'تعهد',
   'نشاط منجز',
   'خارج الاختصاص',
 ];
 
-const List<String> kExternalEntities = [
-  'النيابة العامة',
-  'الشرطة القضائية',
-  'الأمن الداخلي',
-  'المخابرات العامة',
-  'المحكمة المختصة',
-  'شكوى مواطن مباشرة',
-  'معلومة ميدانية',
-  'إدارة المباحث العامة',
-  'أخرى',
-];
-
 const List<String> kExhibitTypes = [
   'لا يوجد مبرزات',
-  'هاتف محمول / شريحة اتصال',
-  'جهاز حاسوب / وحدة تخزين',
-  'مبلغ مالي / مصوغات',
-  'سلاح ناري / ذخيرة',
-  'أداة حادة / أداة جريمة',
-  'مواد مخدرة',
-  'مركبة / دراجة نارية',
-  'مستندات / أوراق رسمية',
+  'جوالات مسروقة / مضبوطة',
+  'أسلحة وذخائر مضبوطة',
+  'أموال مضبوطة',
+  'مركبات مسروقة / مضبوطة',
+  'دراجات مسروقة / مضبوطة',
+  'أجهزة كهربائية وإلكترونية',
+  'مواد مخدرة وممنوعات',
+  'مستندات وأوراق رسمية',
   'مبرزات ومضبوطات أخرى',
 ];
 
-bool isFuzzyArabicMatch(String query, String target) {
-  String norm(String s) => s
-      .replaceAll(RegExp(r'[أإآ]'), 'ا')
-      .replaceAll('ة', 'ه')
-      .replaceAll('ى', 'ي')
-      .replaceAll(RegExp(r'[\u064B-\u065F]'), '')
-      .trim()
-      .toLowerCase();
-  final nq = norm(query);
-  final nt = norm(target);
-  if (nq.isEmpty) return true;
-  if (nt.contains(nq)) return true;
-  final parts = nq.split(RegExp(r'\s+'));
-  return parts.every((part) => nt.contains(part));
-}
+const List<String> kExternalEntities = [
+  'تحقيق معسكر جباليا',
+  'تحقيق جباليا النزلة',
+  'تحقيق بيت لاهيا',
+  'تحقيق بيت حانون',
+  'النيابة العامة',
+  'مدير المركز',
+  'مفتش التحقيق',
+  'مدير الدائرة',
+  'أخرى',
+];
+const Map<String, List<String>> kDefaultClassifications = {
+  'الجرائم المتعلقة بالأموال': [
+    'سرقة المساكن',
+    'السطو على المساكن',
+    'سرقة المتاجر او المحلات التجارية',
+    'السطو على المتاجر او المحلات التجارية',
+    'سرقة مؤسسات أو السطو عليها',
+    'سرقة السيارات',
+    'سرقة دراجات نارية',
+    'سرقة جوالات',
+    'سرقة المعادن ثمينة',
+    'سرقة اجهزة إلكترونية',
+    'سرقة محلات الصرافة أو البنوك أو السطو عليها',
+    'السلب والنهب وإغتصاب المال بالإكراه بالطريق العام أو قطع الطرق',
+    'النشل',
+    'الشروع بالسرقة',
+    'الشروع بالسطو',
+    'الشروع بسلب أو نهب في الطريق العام',
+    'سرقات أخرى مرتكبة بظروف متعددة',
+    'حيازة أموال مسروقة أو استحصل عليها بصورة غير مشروعة',
+    'النصب والإحتيال',
+    'خيانة الأمانة أو سوء أو أسائة الأئتمان أو التبديد',
+    'ادعاء السحر والشعوذة',
+    'تزوير الأوراق والمستندات والوثائق الرسمية أو العرفية',
+    'تزييف المسكوكات النقدية أو تزوير وتقليد الأوراق المالية وتداولها وترويجها',
+    'اصدار أو تحرير شك بدون رصيد',
+    'جرائم أخرى متعلقة بالأموال',
+  ],
+  'جرائم ضد افراد الناس': [
+    'القتل العمد مع سبق الأصرار والترصد',
+    'القتل شبه العمد أو الضرب المفضي للموت',
+    'قتل الخطأ أو على وجه الخطأ',
+    'الشروع بالقتل العمد',
+    'القتل بالترك في الحوادث المرورية',
+    'جرائم الترك الغير مشروع',
+    'التهديد والتوعد',
+    'الابتزاز',
+    'الشروع بالانتحار "ايذاء النفس"',
+    'الإنتحار "المفضي للموت"',
+    'اللقيط أو اخفاء الولادة',
+    'الايذاء أو الإعتداء الشديد أو الجسيم المفضي إلى عاهة',
+    'الإيذاء الإعتيادي أو البسيط أو الخفيف أو الجروح أو الشج',
+    'خرق حرمة المنازل والتعدي والدخول فيها بصورة غير مشروعة أو لإرتكاب جريمة',
+    'خطف الذكور البالغين',
+    'خطف الأناث البالغات',
+    'خطف الأطفال أو القاصرين أو غير الباغين أو غير الراشدين',
+    'الشروع بالخطف',
+    'حجز حرية الأشخاص وأعتقالهم أو القبض عليهم أو حبسهم بصورة غير مشروعة',
+    'السب والشتم والذم والقدح والتحقير والتشهير والنيل من سمعة الأشخاص',
+    'انتحال شخصية مواطن',
+    'ايذاء الاخرين بالخطأ',
+    'ايذاء النفس بالخطأ',
+    'تسم غذائي',
+  ],
+  'الجرائم المضرة بالنظام العام': [
+    'نشر الأكاذيب بغرض التخويف "الاشاعات"',
+    'التجمهر الغير مشروع',
+    'الشغب',
+    'دخول عنوة بقصد وضع اليد وأبقائها',
+    'المشاجرة',
+    'الجرائم المتعلقة بالأديان والمقامات',
+    'تكدير صفو الطمأنينة العامة "إزعاج الناس"',
+    'جرائم المرتكبة ضد قانون المخدرات',
+    'استعمال المسكرات أو صناعتها أو جلبها أو حيازتها او ترويجها المخالف للشريعة الإسلامية أو القانون',
+    'مخالفة قانون أو نظام جوازات السفر والإقامة والاجانب',
+    'السفر عبر الانفاق لمصر',
+    'التسول',
+    'لعب القمار',
+    'مخالفة قانون أو نظام الأسلحة النارية والمتفجرات وما إليها',
+    'تداول عملات مزيفة أو مقلدة',
+    'التفجيرات الميدانية',
+    'التشيع',
+    'المكرهة العامة',
+    'الجرائم المرتكبة ضد قانون الأثار',
+    'الانحراف الفكري',
+    'جرائم أخرى ضد النظام العام',
+    'حيازة آلة حادة',
+  ],
+  'الجرائم التي تقع على الآداب العامة': [
+    'الاغتصاب الجنسي',
+    'الزنا',
+    'زنا المحارم',
+    'تحرش جنسي',
+    'تحرش جنسي محارم',
+    'السحاق',
+    'فعل قوم لوط',
+    'أعمال منافية للحياء',
+    'التلصص',
+    'التعاطي بالبغاء أو الدعارة',
+    'التوسط بالبغاء و التحريض على الفسق والفجور',
+    'الخلوة الغير مشروعة',
+    'الإجهاض أو المساعدة على الإجهاض',
+    'اشتباه اخلاقي',
+    'جرائم أخرى مخلة بالأداب العامة',
+  ],
+  'الجرائم الالكترونية': [
+    'ذم أو سب أو قدح أو تحقير أو تشهير عبر الجوال او الانترنت',
+    'سرقة أرصدة الكترونية',
+    'فحص جوالات',
+    'اختراق شبكات أو انظمة المعلومات',
+    'فحص حسابات الكترونية',
+    'تهديد ووعيد عبر الجوال او الانترنت',
+    'تحليل فيديو',
+    'تحليل صوت',
+    'متابعة سرقة اجهزة الكترونية',
+    'انتحال شخصية عبر الانترنت',
+    'تحريض عبر الانترنت على اعمال غير مشروعة',
+    'استقبال حوالات مالية مشبوهة أو بشكل مشبوه',
+    'مواد مخلة على الحاسوب',
+    'اختراق المواقع الالكترونية',
+    'انتحال شخصية عبر الجوال',
+    'نصب واحتيال وجرائم التعدى على الأموال بشكل الكتروني',
+    'مواد مخلة على الهاتف',
+    'معاكسة أو إزعاج مواطنين عبر الجوال او الانترنت',
+    'الابتزاز الكتروني',
+    'انتهاك حقوق ملكية وفكرية عبر الانترنت',
+    'تسول الكتروني',
+    'تزوير معلومات',
+    'التقاط أو نسخ أو نشر صور لشخص بطريقة غير مشروعة',
+    'فحص حاسوب',
+    'فحص أجهزة تكنولوجية أخرى',
+    'استقبال طرود بريدية غير مشروعة أو بشكل غير مشروع',
+    'مواد مخلة على حسابات الكترونية شخصية',
+    'سرقة الحسابات الالكترونية',
+    'سرقة المعلومات والبيانات الالكترونية',
+    'دخول حساب الكتروني بطريقة غير مشروعة',
+    'سرقة حسابات بطاقات ائتمان',
+  ],
+  'جرائم الإخلال بحقوق الأبوة والأبناء': [
+    'عقوق الوالدين',
+    'اهمال أحد الوالدين لأبنائه أو لأسرته',
+    'تشرد الابناء',
+    'الإخلال بحقوق الوصايا أو التبني',
+    'جرائم أخرى تتعلق بحقوق الأبوة أو الأسرة',
+  ],
+  'جرائم التعدي على الأملاك العامة أو الخاصة أو إتلاف المال': [
+    'الحريق الجنائي أو العمد أو الإتلاف عمداً بواسطة النار أو اضرام الحرائق',
+    'الحريق على وجه الخطأ أو الأهمال او الإتلاف بواسطة النار بأهمال',
+    'جرائم أخرى ضد الأملاك العامة أو الخاصة أو إتلاف المال',
+  ],
+  'الجرائم التي تقع ضد ممارسة السلطة المشروعة': [
+    'الرشوة وسوء استعمال الوظيفة',
+    'الإهمال من قبل الموظفين',
+    'الحريق الجنائي أو العمد أو الإتلاف عمداً بواسطة النار أو اضرام الحرائق',
+    'مخالفة أوامر مشروعة',
+    'انتحال شخصية موظف عام',
+    'الأخبار أو الشهادة أو اليمين الكاذبة',
+    'التستر على مجرم أو تهريب السجناء',
+    'اهانة أو ذم أو قدح أو تحقير الموظفين العمومين أو التعدي عليهم',
+    'الاعتداء على مأموري البوليس أو اعاقة عملهم',
+    'جرائم أخرى ضد السلطة المشروعة',
+  ],
+  'الجرائم الأمنية': [
+    'تخابر مع العدو الصهيوني',
+    'تخابر مع دول أخرى',
+    'تخابر مع رام الله',
+    'اشتباه أمني',
+  ],
+  'الجرائم التي تمس الاقتصاد الوطني': [
+    'الاحتكار',
+    'تهريب البضائع',
+    'بيع المواد الفاسدة أو الأطعمة الغير نظيفة',
+    'اختلاس الوزن',
+    'بيع تبغ غير مجمرك',
+    'بضائع غير مطابقة للمواصفات',
+    'عدم إعلان عن اسعار البضائع',
+    'الغش التجاري',
+    'جرائم أخرى تمس بالأقتصاد الوطني',
+  ],
+  'الجرائم الأخرى': [
+    'تجاوزات المؤسسات والشركات والتجارية',
+    'مطلوب للعدالة أو الانتربول الدولي',
+    'تجاوزات كوادر الشرطة',
+    'اشتباه جنائي',
+    'جرائم أخرى عدا المذكورة أعلاه',
+  ],
+  'المحاضر': [
+    'بحث وتحري',
+    'اصابات و شهداء الانفاق التجارية',
+    'اصابات اخرى',
+    'شهداء واصابات من قبل العدو الصهيوني',
+    'اصابات العمل',
+    'وفيات مشته بها',
+    'سقوط من علو',
+    'اعتقال من قبل الاحتلال',
+    'اصابات و شهداء انفاق المقاومة',
+    'محضر تغيب',
+    'محضر حريق',
+    'محضر غريق',
+  ],
+};
+
+const List<String> kDefaultPersonRoles = [
+  'مطلوب',
+  'موقوف',
+  'مشتبه به',
+  'متهم',
+  'رهن التحقيق',
+  'مشتكي',
+  'مشكو ضده',
+  'مُبلِّغ',
+  'شاهد',
+  'شهيد',
+  'مصاب',
+  'متغيب',
+  'صاحب منشأة',
+];
 class ArchiveDbService {
-  ArchiveDbService._();
   static final ArchiveDbService instance = ArchiveDbService._();
+  ArchiveDbService._();
 
   Database? db;
   Database? civilDb;
-  String? connectedCivilPath;
-  late Directory appRootDir;
-  late Directory attachmentsDir;
-  late Directory tempDecryptedDir;
+  String rootDir = '/storage/emulated/0/WatanArchive';
+  String dbPath = '';
+  String civilDbPath = '';
+  int civilUsersCount = 0;
 
-  bool isStandardCriminalDepartment(String dept) {
-    return kDefaultCriminalDepartments.contains(dept.trim());
+  String get filesRootDir => p.join(rootDir, 'Archive_Files');
+
+  bool isCriminalDepartment(String dept) {
+    return kCriminalDepartments.contains(dept.trim());
   }
 
-  Future<void> initDatabase() => initAll();
+  Future<void> initDatabase() async {
+    await Directory(rootDir).create(recursive: true);
+    await Directory(filesRootDir).create(recursive: true);
 
-  Future<void> initAll() async {
-    appRootDir = await getApplicationDocumentsDirectory();
-    attachmentsDir = Directory(p.join(appRootDir.path, 'watan_attachments'));
-    tempDecryptedDir = Directory(p.join(appRootDir.path, 'watan_temp_view'));
-
-    if (!await attachmentsDir.exists()) {
-      await attachmentsDir.create(recursive: true);
-    }
-    if (!await tempDecryptedDir.exists()) {
-      await tempDecryptedDir.create(recursive: true);
-    }
-
-    final dbPath = p.join(appRootDir.path, 'watan_archive.db');
+    dbPath = p.join(rootDir, 'watan_archive.db');
     db = await openDatabase(
       dbPath,
-      version: 7,
+      version: 6,
       onCreate: (database, version) async {
         await _createAllTables(database);
         await _seedInitialData(database);
       },
       onUpgrade: (database, oldVersion, newVersion) async {
-        if (oldVersion < 7) await _upgradeToV7(database);
+        if (oldVersion < 2) await _upgradeToV2(database);
+        if (oldVersion < 3) await _upgradeToV3(database);
+        if (oldVersion < 4) await _upgradeToV4(database);
+        if (oldVersion < 5) await _upgradeToV5(database);
+        if (oldVersion < 6) await _upgradeToV6(database);
       },
     );
-    await autoDiscoverAndConnectCivilRegistry();
   }
 
   Future<void> _createAllTables(Database database) async {
-    await database.execute('''
-      CREATE TABLE departments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT UNIQUE NOT NULL
-      )
-    ''');
-
-    await database.execute('''
-      CREATE TABLE main_categories (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT UNIQUE NOT NULL
-      )
-    ''');
-
-    await database.execute('''
-      CREATE TABLE sub_categories (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        main_category TEXT NOT NULL,
-        sub_name TEXT NOT NULL,
-        UNIQUE(main_category, sub_name)
-      )
-    ''');
-
-    await database.execute('''
-      CREATE TABLE dept_custom_categories (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        department TEXT NOT NULL,
-        main_category TEXT NOT NULL,
-        sub_name TEXT NOT NULL,
-        UNIQUE(department, main_category, sub_name)
-      )
-    ''');
-
-    await database.execute('''
-      CREATE TABLE dept_custom_fields (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        department TEXT NOT NULL,
-        field_label TEXT NOT NULL,
-        UNIQUE(department, field_label)
-      )
-    ''');
-
-    await database.execute('''
-      CREATE TABLE person_roles (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        role_name TEXT UNIQUE NOT NULL
-      )
-    ''');
-
-    await database.execute('''
-      CREATE TABLE officers (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        officer_id TEXT UNIQUE NOT NULL,
-        id_number TEXT DEFAULT '',
-        full_name TEXT NOT NULL,
-        workplace TEXT DEFAULT ''
-      )
-    ''');
-
+    await database.execute(
+      'CREATE TABLE departments (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL)',
+    );
+    await database.execute(
+      'CREATE TABLE main_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL)',
+    );
+    await database.execute(
+      'CREATE TABLE sub_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, main_category TEXT NOT NULL, sub_name TEXT NOT NULL, UNIQUE(main_category, sub_name))',
+    );
+    await database.execute(
+      'CREATE TABLE dept_custom_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, department TEXT NOT NULL, main_category TEXT NOT NULL, sub_name TEXT NOT NULL, UNIQUE(department, main_category, sub_name))',
+    );
+    await database.execute(
+      'CREATE TABLE dept_custom_fields (id INTEGER PRIMARY KEY AUTOINCREMENT, department TEXT NOT NULL, field_label TEXT NOT NULL, UNIQUE(department, field_label))',
+    );
+    await database.execute(
+      'CREATE TABLE department_tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, department_name TEXT NOT NULL, task_name TEXT NOT NULL, UNIQUE(department_name, task_name))',
+    );
+    await database.execute(
+      'CREATE TABLE person_roles (id INTEGER PRIMARY KEY AUTOINCREMENT, role_name TEXT UNIQUE NOT NULL)',
+    );
+    await database.execute(
+      'CREATE TABLE officers (id INTEGER PRIMARY KEY AUTOINCREMENT, officer_id TEXT UNIQUE NOT NULL, full_name TEXT NOT NULL, workplace TEXT DEFAULT \'\')',
+    );
     await database.execute('''
       CREATE TABLE users (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        username TEXT UNIQUE NOT NULL,
-        display_name TEXT DEFAULT '',
+        username TEXT PRIMARY KEY,
+        display_name TEXT NOT NULL,
         password_hash TEXT NOT NULL,
         pattern_hash TEXT DEFAULT '',
         biometric_enabled INTEGER DEFAULT 0,
+        is_active INTEGER DEFAULT 1,
         role_level TEXT NOT NULL,
         department TEXT NOT NULL,
         can_add INTEGER DEFAULT 1,
@@ -275,11 +425,9 @@ class ArchiveDbService {
         can_transfer INTEGER DEFAULT 1,
         can_reports INTEGER DEFAULT 1,
         can_civil_lookup INTEGER DEFAULT 1,
-        can_classify INTEGER DEFAULT 1,
-        is_active INTEGER DEFAULT 1
+        can_classify INTEGER DEFAULT 1
       )
     ''');
-
     await database.execute('''
       CREATE TABLE signals (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -287,85 +435,65 @@ class ArchiveDbService {
         signal_number TEXT NOT NULL,
         direction TEXT NOT NULL,
         department TEXT NOT NULL,
-        main_category TEXT NOT NULL,
-        sub_category TEXT NOT NULL,
-        task_type TEXT DEFAULT '',
-        external_entity TEXT DEFAULT '',
+        main_category TEXT DEFAULT '',
+        sub_category TEXT DEFAULT '',
+        task_type TEXT NOT NULL,
+        external_entity TEXT NOT NULL,
         subject TEXT NOT NULL,
-        details TEXT DEFAULT '',
-        seized_items TEXT DEFAULT '',
-        attached_exhibits TEXT DEFAULT '',
         custom_fields_json TEXT DEFAULT '{}',
         status TEXT NOT NULL,
         status_updated_at TEXT DEFAULT '',
-        assignment_date TEXT NOT NULL,
+        assignment_date TEXT DEFAULT '',
         incident_date TEXT DEFAULT '',
         incident_location TEXT DEFAULT '',
+        attached_exhibits TEXT DEFAULT '',
         assigned_officer_name TEXT DEFAULT '',
         assigned_officer_id TEXT DEFAULT '',
-        due_date TEXT DEFAULT '',
+        due_date TEXT NOT NULL,
         notes TEXT DEFAULT '',
-        folder_path TEXT DEFAULT '',
+        folder_path TEXT NOT NULL,
         created_by TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL,
-        record_hash TEXT DEFAULT ''
+        updated_at TEXT NOT NULL
       )
     ''');
-
-    await database.execute('''
-      CREATE TABLE signal_persons (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        signal_id INTEGER DEFAULT 0,
-        signal_uid TEXT DEFAULT '',
-        person_id TEXT DEFAULT '',
-        id_number TEXT DEFAULT '',
-        full_name TEXT NOT NULL,
-        governorate TEXT DEFAULT '',
-        address TEXT DEFAULT '',
-        mobile TEXT DEFAULT '',
-        phone TEXT DEFAULT '',
-        person_role TEXT DEFAULT '',
-        role_type TEXT DEFAULT '',
-        notes TEXT DEFAULT ''
-      )
-    ''');
-
-    await database.execute('''
-      CREATE TABLE signal_attachments (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        signal_id INTEGER DEFAULT 0,
-        signal_uid TEXT DEFAULT '',
-        custom_name TEXT DEFAULT '',
-        file_name TEXT DEFAULT '',
-        file_path TEXT DEFAULT '',
-        stored_rel_path TEXT DEFAULT '',
-        file_type TEXT DEFAULT '',
-        added_by TEXT DEFAULT '',
-        created_at TEXT DEFAULT '',
-        added_at TEXT DEFAULT ''
-      )
-    ''');
-
     await database.execute('''
       CREATE TABLE signal_status_history (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        signal_id INTEGER DEFAULT 0,
         signal_uid TEXT NOT NULL,
         status_name TEXT NOT NULL,
-        performed_by TEXT NOT NULL,
         action_time TEXT NOT NULL,
+        performed_by TEXT NOT NULL,
         notes TEXT DEFAULT ''
       )
     ''');
-
+    await database.execute('''
+      CREATE TABLE signal_persons (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_uid TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        full_name TEXT NOT NULL,
+        governorate TEXT DEFAULT '',
+        mobile TEXT DEFAULT '',
+        person_role TEXT NOT NULL
+      )
+    ''');
+    await database.execute('''
+      CREATE TABLE attachments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        signal_uid TEXT NOT NULL,
+        custom_name TEXT NOT NULL,
+        file_path TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
     await database.execute('''
       CREATE TABLE audit_logs (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         username TEXT NOT NULL,
         department TEXT NOT NULL,
         action_type TEXT NOT NULL,
-        target_info TEXT NOT NULL,
+        details TEXT NOT NULL,
         created_at TEXT NOT NULL
       )
     ''');
@@ -374,7 +502,7 @@ class ArchiveDbService {
   Future<void> _seedInitialData(Database database) async {
     for (final d in kDefaultDepartments) {
       await database.insert('departments', {'name': d}, conflictAlgorithm: ConflictAlgorithm.ignore);
-      if (!isStandardCriminalDepartment(d)) {
+      if (!isCriminalDepartment(d)) {
         await database.insert(
           'dept_custom_categories',
           {'department': d, 'main_category': d, 'sub_name': 'مهمة / معاملة عامة'},
@@ -383,7 +511,7 @@ class ArchiveDbService {
       }
     }
 
-    for (final entry in kDefaultCategories.entries) {
+    for (final entry in kDefaultClassifications.entries) {
       await database.insert('main_categories', {'name': entry.key}, conflictAlgorithm: ConflictAlgorithm.ignore);
       for (final sub in entry.value) {
         await database.insert(
@@ -394,16 +522,17 @@ class ArchiveDbService {
       }
     }
 
-    for (final role in ['مشتبه به', 'شاكي / مبلغ', 'شاهد', 'مطلوب', 'طرف ذو علاقة', 'مستفيد / مراجع']) {
-      await database.insert('person_roles', {'role_name': role}, conflictAlgorithm: ConflictAlgorithm.ignore);
+    for (final r in kDefaultPersonRoles) {
+      await database.insert('person_roles', {'role_name': r}, conflictAlgorithm: ConflictAlgorithm.ignore);
     }
 
     await database.insert('users', {
       'username': 'admin',
       'display_name': 'المدير العام',
-      'password_hash': sha256Text('123456'),
+      'password_hash': sha256Text('8883277'),
       'pattern_hash': '',
-      'biometric_enabled': 0,
+      'biometric_enabled': 1,
+      'is_active': 1,
       'role_level': 'admin',
       'department': 'المدير العام',
       'can_add': 1,
@@ -413,64 +542,53 @@ class ArchiveDbService {
       'can_reports': 1,
       'can_civil_lookup': 1,
       'can_classify': 1,
-      'is_active': 1,
-    });
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
   }
 
-  Future<void> _upgradeToV7(Database database) async {
-    final alterStatements = [
-      "ALTER TABLE users ADD COLUMN display_name TEXT DEFAULT ''",
-      "ALTER TABLE users ADD COLUMN can_classify INTEGER DEFAULT 1",
-      "ALTER TABLE officers ADD COLUMN officer_id TEXT DEFAULT ''",
-      "ALTER TABLE officers ADD COLUMN id_number TEXT DEFAULT ''",
-      "ALTER TABLE officers ADD COLUMN workplace TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN task_type TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN external_entity TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN attached_exhibits TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN custom_fields_json TEXT DEFAULT '{}'",
-      "ALTER TABLE signals ADD COLUMN status_updated_at TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN incident_date TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN incident_location TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN assigned_officer_name TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN assigned_officer_id TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN due_date TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN notes TEXT DEFAULT ''",
-      "ALTER TABLE signals ADD COLUMN folder_path TEXT DEFAULT ''",
-      "ALTER TABLE signal_persons ADD COLUMN signal_uid TEXT DEFAULT ''",
-      "ALTER TABLE signal_persons ADD COLUMN person_id TEXT DEFAULT ''",
-      "ALTER TABLE signal_persons ADD COLUMN governorate TEXT DEFAULT ''",
-      "ALTER TABLE signal_persons ADD COLUMN mobile TEXT DEFAULT ''",
-      "ALTER TABLE signal_persons ADD COLUMN person_role TEXT DEFAULT ''",
-      "ALTER TABLE signal_attachments ADD COLUMN signal_uid TEXT DEFAULT ''",
-      "ALTER TABLE signal_attachments ADD COLUMN custom_name TEXT DEFAULT ''",
-      "ALTER TABLE signal_attachments ADD COLUMN file_path TEXT DEFAULT ''",
-      "ALTER TABLE signal_attachments ADD COLUMN created_at TEXT DEFAULT ''",
-    ];
-    for (final sql in alterStatements) {
-      try {
-        await database.execute(sql);
-      } catch (_) {}
+  Future<void> _upgradeToV2(Database database) async {
+    await database.execute('CREATE TABLE IF NOT EXISTS main_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL)');
+    await database.execute('CREATE TABLE IF NOT EXISTS sub_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, main_category TEXT NOT NULL, sub_name TEXT NOT NULL, UNIQUE(main_category, sub_name))');
+    await database.execute('CREATE TABLE IF NOT EXISTS signal_status_history (id INTEGER PRIMARY KEY AUTOINCREMENT, signal_uid TEXT NOT NULL, status_name TEXT NOT NULL, action_time TEXT NOT NULL, performed_by TEXT NOT NULL, notes DEFAULT \'\')');
+    try { await database.execute("ALTER TABLE users ADD COLUMN is_active INTEGER DEFAULT 1"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN main_category TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN sub_category TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN status_updated_at TEXT DEFAULT ''"); } catch (_) {}
+    for (final entry in kDefaultClassifications.entries) {
+      await database.insert('main_categories', {'name': entry.key}, conflictAlgorithm: ConflictAlgorithm.ignore);
+      for (final sub in entry.value) {
+        await database.insert('sub_categories', {'main_category': entry.key, 'sub_name': sub}, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
     }
+  }
 
-    await database.execute(
-      'CREATE TABLE IF NOT EXISTS person_roles (id INTEGER PRIMARY KEY AUTOINCREMENT, role_name TEXT UNIQUE NOT NULL)',
-    );
-    for (final role in ['مشتبه به', 'شاكي / مبلغ', 'شاهد', 'مطلوب', 'طرف ذو علاقة', 'مستفيد / مراجع']) {
-      await database.insert('person_roles', {'role_name': role}, conflictAlgorithm: ConflictAlgorithm.ignore);
-    }
+  Future<void> _upgradeToV3(Database database) async {
+    await database.execute('CREATE TABLE IF NOT EXISTS officers (id INTEGER PRIMARY KEY AUTOINCREMENT, officer_id TEXT UNIQUE NOT NULL, full_name TEXT NOT NULL)');
+    try { await database.execute("ALTER TABLE signals ADD COLUMN assignment_date TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN incident_date TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN incident_location TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN attached_exhibits TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN assigned_officer_name TEXT DEFAULT ''"); } catch (_) {}
+    try { await database.execute("ALTER TABLE signals ADD COLUMN assigned_officer_id TEXT DEFAULT ''"); } catch (_) {}
+  }
 
+  Future<void> _upgradeToV4(Database database) async {
+    try { await database.execute("ALTER TABLE officers ADD COLUMN workplace TEXT DEFAULT ''"); } catch (_) {}
+  }
+
+  Future<void> _upgradeToV5(Database database) async {
+    try { await database.execute('ALTER TABLE users ADD COLUMN can_classify INTEGER DEFAULT 1'); } catch (_) {}
+  }
+
+  Future<void> _upgradeToV6(Database database) async {
     await database.execute(
       'CREATE TABLE IF NOT EXISTS dept_custom_categories (id INTEGER PRIMARY KEY AUTOINCREMENT, department TEXT NOT NULL, main_category TEXT NOT NULL, sub_name TEXT NOT NULL, UNIQUE(department, main_category, sub_name))',
     );
     await database.execute(
       'CREATE TABLE IF NOT EXISTS dept_custom_fields (id INTEGER PRIMARY KEY AUTOINCREMENT, department TEXT NOT NULL, field_label TEXT NOT NULL, UNIQUE(department, field_label))',
     );
-    await database.execute(
-      'CREATE TABLE IF NOT EXISTS signal_status_history (id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER DEFAULT 0, signal_uid TEXT NOT NULL, status_name TEXT NOT NULL, performed_by TEXT NOT NULL, action_time TEXT NOT NULL, notes TEXT DEFAULT \'\')',
-    );
-
+    try { await database.execute("ALTER TABLE signals ADD COLUMN custom_fields_json TEXT DEFAULT '{}'"); } catch (_) {}
     for (final d in kDefaultDepartments) {
-      if (!isStandardCriminalDepartment(d)) {
+      if (!isCriminalDepartment(d)) {
         await database.insert(
           'dept_custom_categories',
           {'department': d, 'main_category': d, 'sub_name': 'مهمة / معاملة عامة'},
@@ -478,33 +596,6 @@ class ArchiveDbService {
         );
       }
     }
-  }
-
-  Future<Directory> createSignalArchiveFolder(String department, String folderLabel) async {
-    final safeDept = department.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-    final safeLabel = folderLabel.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-    final dir = Directory(p.join(attachmentsDir.path, safeDept, '${DateTime.now().millisecondsSinceEpoch}_$safeLabel'));
-    if (!await dir.exists()) {
-      await dir.create(recursive: true);
-    }
-    return dir;
-  }
-
-  Future<void> recordSignalStatusAction({
-    required String signalUid,
-    required String statusName,
-    required String performedBy,
-    required String actionTime,
-    String notes = '',
-  }) async {
-    if (db == null) return;
-    await db!.insert('signal_status_history', {
-      'signal_uid': signalUid,
-      'status_name': statusName,
-      'performed_by': performedBy,
-      'action_time': actionTime,
-      'notes': notes,
-    });
   }
 
   Future<Map<String, dynamic>> importOfficersExcel(String excelPath) async {
@@ -520,69 +611,191 @@ class ArchiveDbService {
 
       await db!.transaction((txn) async {
         for (int r = 0; r < sheet.maxRows; r++) {
-          final row = sheet.rows[r];
+          final row = sheet.row(r);
           if (row.length < 2) continue;
-          final col0 = (row[0]?.value?.toString() ?? '').trim();
-          final col1 = (row[1]?.value?.toString() ?? '').trim();
-          final col2 = row.length >= 3 ? (row[2]?.value?.toString() ?? '').trim() : '';
+          final c0 = (row[0]?.value ?? '').toString().trim();
+          final c1 = (row[1]?.value ?? '').toString().trim();
+          final c2 = row.length >= 3 ? (row[2]?.value ?? '').toString().trim() : '';
+          if (c0.isEmpty || c1.isEmpty) continue;
 
-          String idNum = '';
+          String officerId = '';
           String fullName = '';
-          String workplace = col2;
-
-          if (RegExp(r'^\d{5,}$').hasMatch(col0)) {
-            idNum = col0;
-            fullName = col1;
-          } else if (RegExp(r'^\d{5,}$').hasMatch(col1)) {
-            idNum = col1;
-            fullName = col0;
+          if (RegExp(r'^\d{5,}$').hasMatch(c0)) {
+            officerId = c0;
+            fullName = c1;
+          } else if (RegExp(r'^\d{5,}$').hasMatch(c1)) {
+            officerId = c1;
+            fullName = c0;
           } else {
             continue;
           }
 
-          if (fullName.isEmpty) continue;
           await txn.insert(
             'officers',
-            {'officer_id': idNum, 'id_number': idNum, 'full_name': fullName, 'workplace': workplace},
+            {'officer_id': officerId, 'full_name': fullName, 'workplace': c2},
             conflictAlgorithm: ConflictAlgorithm.replace,
           );
           imported++;
         }
       });
 
-      return {
-        'ok': imported > 0,
-        'message': imported > 0
-            ? 'تم استيراد وتحديث ($imported) ضابط بنجاح.'
-            : 'لم يتم العثور على صفوف صالحة (تأكد أن العمود الأول أو الثاني يحتوي على رقم الهوية).',
-      };
+      if (imported == 0) {
+        return {
+          'ok': false,
+          'message': 'لم يتم العثور على بيانات ضباط صالحة! تأكد من أعمدة: رقم الهوية، الاسم الرباعي، مكان العمل.',
+        };
+      }
+      return {'ok': true, 'message': 'تم ربط واستيراد ($imported) ضابط مع مكان العمل بنجاح!'};
     } catch (e) {
-      return {'ok': false, 'message': 'تعذر قراءة ملف الإكسل: $e'};
+      return {'ok': false, 'message': 'فشل قراءة ملف الإكسل: $e'};
     }
   }
-  Future<void> autoDiscoverAndConnectCivilRegistry() async {
-    try {
-      final candidates = <String>[
-        '/storage/emulated/0/Download/aids.db',
-        '/storage/emulated/0/Documents/aids.db',
-        '/storage/emulated/0/aids.db',
-        p.join(appRootDir.path, 'aids.db'),
-      ];
-      for (final path in candidates) {
-        final f = File(path);
-        if (await f.exists()) {
-          final res = await connectCivilRegistry(path);
-          if (res['ok'] == true) return;
+
+  Future<Map<String, dynamic>> unifiedQuickInquiry(String rawQuery) async {
+    final q = rawQuery.trim();
+    if (q.isEmpty || db == null) {
+      return {'civil': <Map<String, dynamic>>[], 'cases': <Map<String, dynamic>>[]};
+    }
+
+    final civilMatches = await searchPersonsInCivilRegistry(q);
+    final allSignals = await db!.query('signals', orderBy: 'created_at DESC');
+    final matchedCases = <Map<String, dynamic>>[];
+
+    for (final s in allSignals) {
+      final uid = s['signal_uid'].toString();
+      if (s['signal_number'].toString().contains(q) || isFuzzyArabicMatch(q, s['subject'].toString())) {
+        matchedCases.add(Map<String, dynamic>.from(s));
+        continue;
+      }
+      final persons = await db!.query('signal_persons', where: 'signal_uid = ?', whereArgs: [uid]);
+      for (final pr in persons) {
+        if (pr['person_id'].toString().contains(q) || isFuzzyArabicMatch(q, pr['full_name'].toString())) {
+          final caseCopy = Map<String, dynamic>.from(s);
+          caseCopy['_matched_person'] = '${pr['full_name']} (${pr['person_role']} - ${pr['person_id']})';
+          matchedCases.add(caseCopy);
+          break;
         }
       }
-    } catch (_) {}
+    }
+
+    return {'civil': civilMatches, 'cases': matchedCases};
   }
 
-  Future<Map<String, dynamic>> connectCivilRegistry(String sourcePath) async {
+  Future<void> recordSignalStatusAction({
+    required String signalUid,
+    required String statusName,
+    required String performedBy,
+    String actionTime = '',
+    String notes = '',
+  }) async {
+    if (db == null) return;
+    final stamp = actionTime.isNotEmpty
+        ? actionTime
+        : DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now());
+    await db!.insert('signal_status_history', {
+      'signal_uid': signalUid,
+      'status_name': statusName,
+      'action_time': stamp,
+      'performed_by': performedBy,
+      'notes': notes,
+    });
+  }
+
+  Future<void> logAudit(String username, String dept, String action, String details) async {
+    if (db == null) return;
+    await db!.insert('audit_logs', {
+      'username': username,
+      'department': dept,
+      'action_type': action,
+      'details': details,
+      'created_at': DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now()),
+    });
+  }
+
+  Future<Directory> createSignalArchiveFolder(String department, String fileTitleOrNumber) async {
+    final safeDept = department.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    final safeTitle = fileTitleOrNumber.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    final stamp = DateFormat('yyyy-MM-dd_HH-mm-ss').format(DateTime.now());
+    final folderName = '${safeTitle}_$stamp';
+    final targetDir = Directory(p.join(filesRootDir, safeDept, folderName));
+    if (!await targetDir.exists()) {
+      await targetDir.create(recursive: true);
+    }
+    return targetDir;
+  }
+
+  Future<Map<String, dynamic>> autoDiscoverAndConnectCivilRegistry() async {
+    final savedPointer = File(p.join(rootDir, 'civil_db_path.txt'));
+    final candidatePaths = <String>[];
+
+    if (await savedPointer.exists()) {
+      final pStr = (await savedPointer.readAsString()).trim();
+      if (pStr.isNotEmpty) candidatePaths.add(pStr);
+    }
+
+    candidatePaths.add(p.join(rootDir, 'aids.db'));
+    candidatePaths.add('/storage/emulated/0/aids.db');
+    candidatePaths.add('/storage/emulated/0/Download/aids.db');
+    candidatePaths.add('/storage/emulated/0/Downloads/aids.db');
+    candidatePaths.add('/storage/emulated/0/Documents/aids.db');
+
+    for (final cPath in candidatePaths) {
+      if (await File(cPath).exists()) {
+        final res = await connectCivilRegistry(cPath);
+        if (res['ok'] == true) return res;
+      }
+    }
+
+    final scanDirs = [
+      Directory('/storage/emulated/0'),
+      Directory('/storage/emulated/0/Download'),
+      Directory('/storage/emulated/0/Documents'),
+      Directory(rootDir),
+    ];
+
+    for (final dir in scanDirs) {
+      try {
+        if (!await dir.exists()) continue;
+        await for (final entity in dir.list(recursive: false, followLinks: false)) {
+          if (entity is File && entity.path.toLowerCase().endsWith('.db')) {
+            if (p.basename(entity.path) == 'watan_archive.db') continue;
+            final res = await connectCivilRegistry(entity.path);
+            if (res['ok'] == true) return res;
+          } else if (entity is Directory && !entity.path.contains('/Android')) {
+            try {
+              await for (final sub in entity.list(recursive: false, followLinks: false)) {
+                if (sub is File && sub.path.toLowerCase().endsWith('.db')) {
+                  if (p.basename(sub.path) == 'watan_archive.db') continue;
+                  final res = await connectCivilRegistry(sub.path);
+                  if (res['ok'] == true) return res;
+                }
+              }
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    return {'ok': false, 'message': 'لم يتم العثور على قاعدة السجل المدني تلقائياً؛ اخترها يدوياً.'};
+  }
+
+  Future<Map<String, dynamic>> connectCivilRegistry(String path) async {
     try {
-      final srcFile = File(sourcePath);
-      if (!await srcFile.exists()) {
-        return {'ok': false, 'message': 'الملف غير موجود في المسار المحدد.'};
+      final f = File(path);
+      if (!await f.exists()) {
+        return {'ok': false, 'message': 'الملف غير موجود في المسار: $path'};
+      }
+      final fileSize = await f.length();
+      if (fileSize < 1024 * 50) {
+        return {'ok': false, 'message': 'حجم الملف صغير جداً (${fileSize} بايت) وليس قاعدة سجل مدني صالحة!'};
+      }
+
+      final raf = await f.open(mode: FileMode.read);
+      final header = await raf.read(16);
+      await raf.close();
+      final headerStr = String.fromCharCodes(header);
+      if (!headerStr.startsWith('SQLite format 3')) {
+        return {'ok': false, 'message': 'الملف المختار ليس قاعدة بيانات SQLite صالحة!'};
       }
 
       if (civilDb != null && civilDb!.isOpen) {
@@ -590,26 +803,29 @@ class ArchiveDbService {
         civilDb = null;
       }
 
-      final testDb = await openReadOnlyDatabase(sourcePath);
-      final tables = await testDb.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'",
-      );
-
-      if (tables.isEmpty) {
-        await testDb.close();
-        return {'ok': false, 'message': 'قاعدة البيانات المختارة فارغة ولا تحتوي على جداول.'};
+      final test = await openReadOnlyDatabase(path);
+      final check = await test.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='users'");
+      if (check.isEmpty) {
+        await test.close();
+        return {'ok': false, 'message': 'قاعدة البيانات لا تحتوي على جدول (users) الخاص بالسجل المدني!'};
       }
 
-      civilDb = testDb;
-      connectedCivilPath = sourcePath;
+      final countRes = await test.rawQuery('SELECT COUNT(*) as cnt FROM users');
+      final totalRows = (countRes.first['cnt'] as int?) ?? 0;
+
+      civilDb = test;
+      civilDbPath = path;
+      civilUsersCount = totalRows;
+
+      final savedPointer = File(p.join(rootDir, 'civil_db_path.txt'));
+      await savedPointer.writeAsString(path);
+
       return {
         'ok': true,
-        'message': 'تم ربط قاعدة السجل المدني (aids.db) بنجاح (${tables.length} جدول متاح للاستعلام).',
+        'message': 'تم ربط قاعدة السجل المدني بنجاح! (عدد السجلات: $totalRows مواطن)\nالمسار: ${p.basename(path)}',
       };
     } catch (e) {
-      civilDb = null;
-      connectedCivilPath = null;
-      return {'ok': false, 'message': 'تعذر فتح قاعدة السجل المدني: $e'};
+      return {'ok': false, 'message': 'فشل ربط السجل المدني: $e'};
     }
   }
 
@@ -617,265 +833,216 @@ class ArchiveDbService {
     try {
       if (civilDb != null && civilDb!.isOpen) {
         await civilDb!.close();
+        civilDb = null;
       }
     } catch (_) {}
-    civilDb = null;
-    connectedCivilPath = null;
   }
 
-  Future<List<Map<String, dynamic>>> searchPersonsInCivilRegistry(String query) async {
-    final out = <Map<String, dynamic>>[];
-    final q = query.trim();
-    if (q.isEmpty || civilDb == null || !civilDb!.isOpen) return out;
+  Future<List<Map<String, dynamic>>> searchPersonsInCivilRegistry(String queryInput) async {
+    final q = queryInput.trim();
+    if (civilDb == null || !civilDb!.isOpen) {
+      await autoDiscoverAndConnectCivilRegistry();
+    }
+    if (civilDb == null || !civilDb!.isOpen || q.isEmpty) return [];
 
-    final tables = await civilDb!.rawQuery(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'android_%'",
-    );
-    for (final t in tables) {
-      final tName = t['name'].toString();
-      final colsInfo = await civilDb!.rawQuery('PRAGMA table_info("$tName")');
-      final colNames = colsInfo.map((c) => c['name'].toString()).toList();
-      if (colNames.isEmpty) continue;
+    try {
+      if (RegExp(r'^\d+$').hasMatch(q)) {
+        final rows = await civilDb!.rawQuery(
+          'SELECT * FROM users WHERE id = ? OR CAST(id AS TEXT) LIKE ? LIMIT 15',
+          [int.tryParse(q) ?? q, '%$q%'],
+        );
+        final out = <Map<String, dynamic>>[];
+        for (final r in rows) {
+          out.add(await _formatCivilUserRow(Map<String, dynamic>.from(r)));
+        }
+        return out;
+      }
 
-      final whereClause = colNames.map((c) => 'CAST("$c" AS TEXT) LIKE ?').join(' OR ');
-      final args = List.filled(colNames.length, '%$q%');
-      final rows = await civilDb!.rawQuery('SELECT * FROM "$tName" WHERE $whereClause LIMIT 20', args);
+      final normQ = normalizeArabicName(q);
+      final normExpr = sqlNormalizeColumn("TRIM(COALESCE(f_name,'') || COALESCE(sec_name,'') || COALESCE(third_name,'') || COALESCE(l_name,''))");
 
-      for (final row in rows) {
-        String idVal = '';
-        String fullName = '';
-        String govVal = '';
-        String mobVal = '';
-        String motherVal = '';
+      var rows = await civilDb!.rawQuery(
+        'SELECT * FROM users WHERE $normExpr LIKE ? LIMIT 25',
+        ['%$normQ%'],
+      );
 
-        for (final entry in row.entries) {
-          final k = entry.key.toLowerCase();
-          final v = (entry.value ?? '').toString().trim();
-          if (v.isEmpty) continue;
-          if (idVal.isEmpty && (k.contains('id') || k.contains('هوية') || RegExp(r'^\d{8,10}$').hasMatch(v))) {
-            idVal = v;
-          } else if (k.contains('mother') || k.contains('ام') || k.contains('الأم')) {
-            motherVal = v;
-          } else if (k.contains('mob') || k.contains('tel') || k.contains('phone') || k.contains('جوال') || k.contains('هاتف')) {
-            mobVal = v;
-          } else if (k.contains('gov') || k.contains('city') || k.contains('addr') || k.contains('محافظ') || k.contains('سكن') || k.contains('عنوان')) {
-            govVal = govVal.isEmpty ? v : '$govVal - $v';
-          } else if (k.contains('name') || k.contains('اسم') || k.contains('fname') || k.contains('full')) {
-            fullName = fullName.isEmpty ? v : '$fullName $v';
+      if (rows.isEmpty && normQ.length >= 3) {
+        final prefix = normQ.substring(0, 2);
+        final suffix = normQ.substring(normQ.length - 2);
+        final candidates = await civilDb!.rawQuery(
+          'SELECT * FROM users WHERE $normExpr LIKE ? OR $normExpr LIKE ? LIMIT 300',
+          ['%$prefix%', '%$suffix%'],
+        );
+        final fuzzyMatched = <Map<String, dynamic>>[];
+        for (final r in candidates) {
+          final formatted = await _formatCivilUserRow(Map<String, dynamic>.from(r));
+          if (isFuzzyArabicMatch(q, formatted['full_name'].toString())) {
+            fuzzyMatched.add(formatted);
+            if (fuzzyMatched.length >= 20) break;
           }
         }
-        if (fullName.isEmpty) {
-          fullName = row.values.map((e) => (e ?? '').toString().trim()).where((v) => v.isNotEmpty && v != idVal).take(4).join(' ');
-        }
-        out.add({
-          'id': idVal.isEmpty ? q : idVal,
-          'full_name': fullName,
-          'governorate': govVal,
-          'mobile': mobVal,
-          'mother_name': motherVal,
-        });
+        return fuzzyMatched;
       }
-    }
-    return out;
-  }
 
-  Future<List<Map<String, dynamic>>> lookupCivilById(String query) async {
-    final results = <Map<String, dynamic>>[];
-    final q = query.trim();
-    if (q.isEmpty) return results;
-
-    if (db != null && db!.isOpen) {
-      final offRows = await db!.query(
-        'officers',
-        where: 'id_number LIKE ? OR full_name LIKE ?',
-        whereArgs: ['%$q%', '%$q%'],
-        limit: 10,
-      );
-      for (final r in offRows) {
-        results.add({
-          'source': 'سجل الضباط (إكسل)',
-          'id_number': r['id_number']?.toString() ?? '',
-          'full_name': r['full_name']?.toString() ?? '',
-          'workplace': r['workplace']?.toString() ?? '',
-          'raw': r,
-        });
+      final out = <Map<String, dynamic>>[];
+      for (final r in rows) {
+        out.add(await _formatCivilUserRow(Map<String, dynamic>.from(r)));
       }
+      return out;
+    } catch (_) {
+      return [];
     }
-
-    final civilMatches = await searchPersonsInCivilRegistry(q);
-    for (final c in civilMatches) {
-      results.add({
-        'source': 'السجل المدني',
-        'id_number': c['id']?.toString() ?? '',
-        'full_name': c['full_name']?.toString() ?? '',
-        'address': c['governorate']?.toString() ?? '',
-        'raw': c,
-      });
-    }
-    return results;
   }
 
-  Future<void> logAudit(String username, String dept, String actionType, String targetInfo) async {
-    if (db == null) return;
-    await db!.insert('audit_logs', {
-      'username': username,
-      'department': dept,
-      'action_type': actionType,
-      'target_info': targetInfo,
-      'created_at': DateTime.now().toIso8601String(),
-    });
+  Future<Map<String, dynamic>> _formatCivilUserRow(Map<String, dynamic> r) async {
+    final idStr = (r['id'] ?? '').toString().trim();
+    final fullName = '${r['f_name'] ?? ''} ${r['sec_name'] ?? ''} ${r['third_name'] ?? ''} ${r['l_name'] ?? ''}'.trim();
+    String mobile = '';
+    try {
+      final mobTbl = await civilDb!.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='mobile_directory'");
+      if (mobTbl.isNotEmpty && idStr.isNotEmpty) {
+        final mRows = await civilDb!.rawQuery('SELECT mobile FROM mobile_directory WHERE id_num = ? LIMIT 1', [idStr]);
+        if (mRows.isNotEmpty) mobile = (mRows.first['mobile'] ?? '').toString();
+      }
+    } catch (_) {}
+
+    return {
+      'id': idStr,
+      'full_name': fullName,
+      'governorate': (r['governorate'] ?? '').toString(),
+      'birth_date': (r['birth_date'] ?? '').toString(),
+      'mother_name': (r['CI_MOTHER_ARB'] ?? '').toString(),
+      'mobile': mobile,
+    };
   }
-  Future<String> exportBackupZip({String specificDepartment = 'جميع الأقسام'}) async {
-    final archive = Archive();
-    final filterAll = specificDepartment == 'جميع الأقسام';
+  Future<String> exportBackupZip({String? specificDepartment}) async {
+    final stamp = DateFormat('yyyy-MM-dd_HH-mm').format(DateTime.now());
+    final isDept = specificDepartment != null && specificDepartment != 'جميع الأقسام';
+    final safeTag = isDept ? specificDepartment.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_') : 'ALL';
+    final zipPath = p.join(rootDir, 'WatanBackup_${safeTag}_$stamp.zip');
 
-    final signals = filterAll
-        ? await db!.query('signals')
-        : await db!.query('signals', where: 'department = ?', whereArgs: [specificDepartment]);
+    final encoder = ZipFileEncoder();
+    encoder.create(zipPath);
 
-    final uids = signals.map((s) => s['signal_uid'].toString()).toList();
-    final persons = <Map<String, dynamic>>[];
-    final attachments = <Map<String, dynamic>>[];
-    final actions = <Map<String, dynamic>>[];
-
-    for (final uid in uids) {
-      persons.addAll(await db!.query('signal_persons', where: 'signal_uid = ?', whereArgs: [uid]));
-      attachments.addAll(await db!.query('signal_attachments', where: 'signal_uid = ?', whereArgs: [uid]));
-      actions.addAll(await db!.query('signal_status_history', where: 'signal_uid = ?', whereArgs: [uid]));
-    }
-
-    final payload = <String, dynamic>{
+    final meta = {
+      'type': isDept ? 'department' : 'full',
+      'department': isDept ? specificDepartment : 'ALL',
       'exported_at': DateTime.now().toIso8601String(),
-      'department_scope': specificDepartment,
-      'departments': await db!.query('departments'),
-      'main_categories': await db!.query('main_categories'),
-      'sub_categories': await db!.query('sub_categories'),
-      'dept_custom_categories': await db!.query('dept_custom_categories'),
-      'dept_custom_fields': await db!.query('dept_custom_fields'),
-      'officers': await db!.query('officers'),
-      'signals': signals,
-      'signal_persons': persons,
-      'signal_attachments': attachments,
-      'signal_status_history': actions,
     };
 
-    final jsonBytes = utf8.encode(jsonEncode(payload));
-    archive.addFile(ArchiveFile('archive_data.json', jsonBytes.length, jsonBytes));
+    if (!isDept) {
+      encoder.addFile(File(dbPath), 'watan_archive.db');
+      final fDir = Directory(filesRootDir);
+      if (await fDir.exists()) {
+        await encoder.addDirectory(fDir, includeDirName: true);
+      }
+    } else {
+      final signals = await db!.query('signals', where: 'department = ?', whereArgs: [specificDepartment]);
+      final uids = signals.map((e) => e['signal_uid'].toString()).toList();
+      final persons = <Map<String, dynamic>>[];
+      final atts = <Map<String, dynamic>>[];
+      final history = <Map<String, dynamic>>[];
+      for (final u in uids) {
+        persons.addAll(await db!.query('signal_persons', where: 'signal_uid = ?', whereArgs: [u]));
+        atts.addAll(await db!.query('attachments', where: 'signal_uid = ?', whereArgs: [u]));
+        history.addAll(await db!.query('signal_status_history', where: 'signal_uid = ?', whereArgs: [u]));
+      }
+      final payloadFile = File(p.join(rootDir, 'dept_payload.json'));
+      await payloadFile.writeAsString(jsonEncode({
+        'department': specificDepartment,
+        'signals': signals,
+        'signal_persons': persons,
+        'attachments': atts,
+        'signal_status_history': history,
+      }));
+      encoder.addFile(payloadFile, 'dept_payload.json');
+      await payloadFile.delete();
 
-    for (final att in attachments) {
-      final fPath = att['file_path'].toString();
-      if (fPath.isNotEmpty) {
-        final f = File(fPath);
-        if (await f.exists()) {
-          final fb = await f.readAsBytes();
-          archive.addFile(ArchiveFile('attachments/${p.basename(fPath)}', fb.length, fb));
-        }
+      final deptFolder = Directory(p.join(filesRootDir, safeTag));
+      if (await deptFolder.exists()) {
+        await encoder.addDirectory(deptFolder, includeDirName: true);
       }
     }
 
-    final zipData = ZipEncoder().encode(archive)!;
-    final outPath = p.join(
-      tempDecryptedDir.path,
-      'Watan_Backup_${DateTime.now().millisecondsSinceEpoch}.zip',
-    );
-    await File(outPath).writeAsBytes(zipData, flush: true);
-    return outPath;
+    final metaFile = File(p.join(rootDir, 'backup_meta.json'));
+    await metaFile.writeAsString(jsonEncode(meta));
+    encoder.addFile(metaFile, 'backup_meta.json');
+    await metaFile.delete();
+
+    encoder.close();
+    return zipPath;
   }
 
-  Future<String> restoreBackupZip(String zipPath) async {
-    final bytes = await File(zipPath).readAsBytes();
+  Future<String> restoreBackupZip(String zipFilePath) async {
+    final bytes = await File(zipFilePath).readAsBytes();
     final archive = ZipDecoder().decodeBytes(bytes);
 
-    final restoredFilesMap = <String, String>{};
-    ArchiveFile? jsonFile;
+    Map<String, dynamic> meta = {'type': 'full'};
     for (final file in archive) {
-      if (file.name == 'archive_data.json') {
-        jsonFile = file;
-      } else if (file.isFile && file.name.startsWith('attachments/')) {
-        final fname = p.basename(file.name);
-        final outF = File(p.join(attachmentsDir.path, fname));
-        await outF.writeAsBytes(file.content as List<int>, flush: true);
-        restoredFilesMap[fname] = outF.path;
+      if (file.name == 'backup_meta.json' && file.isFile) {
+        meta = jsonDecode(utf8.decode(file.content as List<int>));
       }
     }
 
-    if (jsonFile == null) {
-      return 'ملف النسخة الاحتياطية غير صالح (لا يحتوي على بيانات الأرشيف).';
-    }
-
-    final data = jsonDecode(utf8.decode(jsonFile.content as List<int>)) as Map<String, dynamic>;
-    final sigList = (data['signals'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
-    final perList = (data['signal_persons'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
-    final attList = (data['signal_attachments'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
-    final actList = (data['signal_status_history'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
-
-    int mergedCount = 0;
-
-    await db!.transaction((txn) async {
-      for (final d in (data['departments'] as List<dynamic>? ?? [])) {
-        await txn.insert('departments', {'name': d['name']}, conflictAlgorithm: ConflictAlgorithm.ignore);
-      }
-      for (final c in (data['main_categories'] as List<dynamic>? ?? [])) {
-        await txn.insert('main_categories', {'name': c['name']}, conflictAlgorithm: ConflictAlgorithm.ignore);
-      }
-      for (final sc in (data['sub_categories'] as List<dynamic>? ?? [])) {
-        await txn.insert(
-          'sub_categories',
-          {'main_category': sc['main_category'], 'sub_name': sc['sub_name']},
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
-      }
-      for (final dc in (data['dept_custom_categories'] as List<dynamic>? ?? [])) {
-        await txn.insert(
-          'dept_custom_categories',
-          {'department': dc['department'], 'main_category': dc['main_category'], 'sub_name': dc['sub_name']},
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
-      }
-      for (final df in (data['dept_custom_fields'] as List<dynamic>? ?? [])) {
-        await txn.insert(
-          'dept_custom_fields',
-          {'department': df['department'], 'field_label': df['field_label']},
-          conflictAlgorithm: ConflictAlgorithm.ignore,
-        );
-      }
-
-      for (final s in sigList) {
-        final uid = s['signal_uid'].toString();
-        final existing = await txn.query('signals', where: 'signal_uid = ?', whereArgs: [uid]);
-        final rowMap = Map<String, dynamic>.from(s)..remove('id');
-        rowMap.putIfAbsent('custom_fields_json', () => '{}');
-
-        if (existing.isNotEmpty) {
-          await txn.update('signals', rowMap, where: 'signal_uid = ?', whereArgs: [uid]);
-          await txn.delete('signal_persons', where: 'signal_uid = ?', whereArgs: [uid]);
-          await txn.delete('signal_attachments', where: 'signal_uid = ?', whereArgs: [uid]);
-          await txn.delete('signal_status_history', where: 'signal_uid = ?', whereArgs: [uid]);
-        } else {
-          await txn.insert('signals', rowMap);
+    if (meta['type'] == 'department') {
+      final targetDept = meta['department'].toString();
+      Map<String, dynamic>? payload;
+      for (final file in archive) {
+        if (file.name == 'dept_payload.json' && file.isFile) {
+          payload = jsonDecode(utf8.decode(file.content as List<int>));
+        } else if (file.isFile && file.name != 'backup_meta.json') {
+          final outFile = File(p.join(filesRootDir, file.name));
+          await outFile.parent.create(recursive: true);
+          await outFile.writeAsBytes(file.content as List<int>);
         }
+      }
 
-        for (final pItem in perList.where((x) => x['signal_uid'] == uid)) {
-          final pm = Map<String, dynamic>.from(pItem)..remove('id');
-          await txn.insert('signal_persons', pm);
-        }
-        for (final aItem in attList.where((x) => x['signal_uid'] == uid)) {
-          final am = Map<String, dynamic>.from(aItem)..remove('id');
-          final base = p.basename(am['file_path'].toString());
-          if (restoredFilesMap.containsKey(base)) {
-            am['file_path'] = restoredFilesMap[base];
+      if (payload != null && db != null) {
+        await db!.transaction((txn) async {
+          final oldSignals = await txn.query('signals', where: 'department = ?', whereArgs: [targetDept]);
+          for (final os in oldSignals) {
+            final uid = os['signal_uid'].toString();
+            await txn.delete('signal_persons', where: 'signal_uid = ?', whereArgs: [uid]);
+            await txn.delete('attachments', where: 'signal_uid = ?', whereArgs: [uid]);
+            await txn.delete('signal_status_history', where: 'signal_uid = ?', whereArgs: [uid]);
           }
-          await txn.insert('signal_attachments', am);
-        }
-        for (final acItem in actList.where((x) => x['signal_uid'] == uid)) {
-          final acm = Map<String, dynamic>.from(acItem)..remove('id');
-          await txn.insert('signal_status_history', acm);
-        }
-        mergedCount++;
-      }
-    });
+          await txn.delete('signals', where: 'department = ?', whereArgs: [targetDept]);
 
-    final scope = data['department_scope'] ?? 'النسخة الاحتياطية';
-    return 'تم دمج وتحديث ($mergedCount) ملف بنجاح من ($scope).';
+          for (final s in (payload!['signals'] as List)) {
+            final map = Map<String, dynamic>.from(s)..remove('id');
+            await txn.insert('signals', map);
+          }
+          for (final sp in (payload!['signal_persons'] as List)) {
+            final map = Map<String, dynamic>.from(sp)..remove('id');
+            await txn.insert('signal_persons', map);
+          }
+          for (final at in (payload!['attachments'] as List)) {
+            final map = Map<String, dynamic>.from(at)..remove('id');
+            await txn.insert('attachments', map);
+          }
+          if (payload!['signal_status_history'] != null) {
+            for (final hi in (payload!['signal_status_history'] as List)) {
+              final map = Map<String, dynamic>.from(hi)..remove('id');
+              await txn.insert('signal_status_history', map);
+            }
+          }
+        });
+      }
+      return 'تم دمج وتحديث بيانات ($targetDept) بنجاح دون التأثير على باقي الأقسام!';
+    } else {
+      if (db != null && db!.isOpen) {
+        await db!.close();
+        db = null;
+      }
+      for (final file in archive) {
+        if (!file.isFile || file.name == 'backup_meta.json') continue;
+        final outPath = file.name == 'watan_archive.db' ? dbPath : p.join(rootDir, file.name);
+        final outFile = File(outPath);
+        await outFile.parent.create(recursive: true);
+        await outFile.writeAsBytes(file.content as List<int>);
+      }
+      await initDatabase();
+      return 'تمت استعادة النسخة الاحتياطية الشاملة بالكامل بنجاح!';
+    }
   }
 }
