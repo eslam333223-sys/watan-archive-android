@@ -1,7 +1,7 @@
 name: watan_archive
 description: وطن للأرشيف الإلكتروني - إدارة المباحث العامة
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.1.0+2
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -37,11 +37,10 @@ flutter_launcher_icons:
   android: true
   ios: false
   image_path: "app_icon.png"
-  adaptive_icon_background: "#0B132B"
+  adaptive_icon_background: "#0A141E"
   adaptive_icon_foreground: "app_icon.png"
 
-  flutter:
+flutter:
   uses-material-design: true
   assets:
-    - assets/fonts/
-
+    - app_icon.png
