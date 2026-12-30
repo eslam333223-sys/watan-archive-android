@@ -142,3 +142,41 @@ class LicenseAndSecurityManager {
     return Uint8List.fromList(encrypter.decryptBytes(enc.Encrypted(body), iv: iv));
   }
 }
+class LicenseSecurityService {
+  LicenseSecurityService._();
+  static final LicenseSecurityService instance = LicenseSecurityService._();
+
+  String deviceFingerprint = '';
+
+  Future<void> init() async {
+    deviceFingerprint = await LicenseAndSecurityManager.getDeviceFingerprintCode();
+  }
+
+  Future<Map<String, dynamic>> checkLicenseStatus() async {
+    final res = await LicenseAndSecurityManager.checkLicense();
+    return {
+      'valid': res['valid'] == true,
+      'message': (res['reason'] ?? '').toString(),
+    };
+  }
+
+  Future<Map<String, dynamic>> activateLicenseKey(String key) async {
+    final ok = await LicenseAndSecurityManager.activateWithKey(key);
+    return {
+      'ok': ok,
+      'message': ok ? 'تم التفعيل بنجاح' : 'مفتاح التفعيل غير صحيح أو لا يطابق بصمة الجهاز',
+    };
+  }
+
+  Future<void> encryptFileToDestination(String srcPath, String destPath) async {
+    final plain = await File(srcPath).readAsBytes();
+    final encBytes = LicenseAndSecurityManager.encryptBytes(plain, _kMasterSalt);
+    await File(destPath).writeAsBytes(encBytes, flush: true);
+  }
+
+  Future<void> decryptFileToTemp(String encPath, String outPath) async {
+    final cipher = await File(encPath).readAsBytes();
+    final plainBytes = LicenseAndSecurityManager.decryptBytes(cipher, _kMasterSalt);
+    await File(outPath).writeAsBytes(plainBytes, flush: true);
+  }
+}
