@@ -110,6 +110,16 @@ jobs:
           flutter pub get
           if [ -f app_icon.png ]; then dart run flutter_launcher_icons; fi
 
+      - name: Fix Flutter 3.24 Color API
+        run: |
+          python3 -c '
+          import glob, re
+          for p in glob.glob("lib/*.dart"):
+              t = open(p, encoding="utf-8").read()
+              t = re.sub(r"\.withValues\(alpha:\s*([^)]+)\)", r".withOpacity(\1)", t)
+              open(p, "w", encoding="utf-8").write(t)
+          '
+
       - name: Build Release APK
         run: flutter build apk --release
 
