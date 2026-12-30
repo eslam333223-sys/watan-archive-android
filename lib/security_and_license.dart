@@ -8,10 +8,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 const String _kMasterSalt = 'WATAN_ARCHIVE_MABAHETH_SECRET_2026_#99';
 
-String sha256Text(String input) {
-  return sha256.convert(utf8.encode(input.trim())).toString();
-}
-
 class LicenseAndSecurityManager {
   static const String _prefLicenseKey = 'watan_license_key_v2';
   static const String _prefActivatedAt = 'watan_activated_at_v2';
@@ -153,7 +149,7 @@ class LicenseSecurityService {
   }
 
   Future<Map<String, dynamic>> checkLicenseStatus() async {
-    final res = await LicenseAndSecurityManager.checkLicense();
+    final res = await LicenseAndSecurityManager.verifyCurrentLicense();
     return {
       'valid': res['valid'] == true,
       'message': (res['reason'] ?? '').toString(),
