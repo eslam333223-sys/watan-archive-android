@@ -11,6 +11,7 @@ import 'package:open_filex/open_filex.dart';
 import 'package:path/path.dart' as p;
 import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import 'db_and_backup.dart';
 import 'reports_and_admin.dart';
@@ -70,7 +71,6 @@ class _AppBootstrapGateState extends State<AppBootstrapGate> with WidgetsBinding
   bool _licenseValid = false;
   String _licenseReason = '';
   String _deviceCode = '';
-  String _licenseInfo = '';
   Map<String, dynamic>? _currentUser;
 
   @override
@@ -110,7 +110,6 @@ class _AppBootstrapGateState extends State<AppBootstrapGate> with WidgetsBinding
       _deviceCode = devCode;
       _licenseValid = licStatus['valid'] == true;
       _licenseReason = (licStatus['reason'] ?? '').toString();
-      _licenseInfo = licStatus['valid'] == true ? 'نوع الترخيص: ${licStatus['type']} | ينتهي: ${licStatus['expiry']}' : '';
       _loading = false;
     });
   }
@@ -142,7 +141,6 @@ class _AppBootstrapGateState extends State<AppBootstrapGate> with WidgetsBinding
 
     if (_currentUser == null) {
       return LoginScreen(
-        licenseInfo: _licenseInfo,
         onLoginSuccess: (userMap) {
           setState(() => _currentUser = userMap);
         },
@@ -151,8 +149,8 @@ class _AppBootstrapGateState extends State<AppBootstrapGate> with WidgetsBinding
 
     return MainWorkspaceHub(
       user: _currentUser!,
-      licenseInfo: _licenseInfo,
       onLogout: () async {
+        await ArchiveDbService.instance.closePreviewBackup();
         await ArchiveDbService.instance.lockCivilRegistryOnExit();
         if (mounted) setState(() => _currentUser = null);
       },
@@ -201,7 +199,20 @@ class _LicenseActivationScreenState extends State<LicenseActivationScreen> {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Image.asset('app_icon.png', width: 78, height: 78, errorBuilder: (_, __, ___) => const Icon(Icons.security, size: 68, color: Color(0xFFFBBF24))),
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: const Color(0xFF0A141E),
+                        border: Border.all(color: const Color(0xFFD4AF37), width: 2),
+                      ),
+                      child: Image.asset(
+                        'app_icon.png',
+                        width: 72,
+                        height: 72,
+                        errorBuilder: (_, __, ___) => const Icon(Icons.shield, size: 64, color: Color(0xFFFBBF24)),
+                      ),
+                    ),
                     const SizedBox(height: 12),
                     const Text('تفعيل نسخة وطن للأرشيف الإلكتروني', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
                     const SizedBox(height: 6),
@@ -266,7 +277,7 @@ class _LicenseActivationScreenState extends State<LicenseActivationScreen> {
                       ),
                     ),
                     const SizedBox(height: 14),
-                    const Text('المصمم / Anas', style: TextStyle(fontSize: 12, color: Colors.white54, fontWeight: FontWeight.bold)),
+                    const Text('المصمم / Anas  •  $kAppVersion', style: TextStyle(fontSize: 12, color: Colors.white60, fontWeight: FontWeight.bold)),
                   ],
                 ),
               ),
@@ -423,12 +434,10 @@ class _PatternPainter extends CustomPainter {
 }
 
 class LoginScreen extends StatefulWidget {
-  final String licenseInfo;
   final void Function(Map<String, dynamic> user) onLoginSuccess;
 
   const LoginScreen({
     super.key,
-    required this.licenseInfo,
     required this.onLoginSuccess,
   });
 
@@ -442,25 +451,51 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passCtrl = TextEditingController();
   List<String> _departments = [];
   String _selectedDepartment = 'المدير العام';
+  bool _rememberCredentials = true;
   int _authTab = 0; // 0: password, 1: pattern
   String _error = '';
 
   @override
   void initState() {
     super.initState();
-    _loadDepartments();
+    _initLoginDefaults();
   }
 
-  Future<void> _loadDepartments() async {
+  Future<void> _initLoginDefaults() async {
     final db = ArchiveDbService.instance.db!;
     final rows = await db.query('departments', orderBy: 'id ASC');
+    final prefs = await SharedPreferences.getInstance();
+    final savedRemember = prefs.getBool('watan_remember_login') ?? true;
+    final savedDept = prefs.getString('watan_saved_dept') ?? 'المدير العام';
+    final savedUser = prefs.getString('watan_saved_user') ?? '';
+    final savedPass = prefs.getString('watan_saved_pass') ?? '';
+
     if (mounted) {
       setState(() {
         _departments = rows.map((e) => e['name'].toString()).toList();
-        if (_departments.isNotEmpty && !_departments.contains(_selectedDepartment)) {
+        _rememberCredentials = savedRemember;
+        if (savedRemember) {
+          if (_departments.contains(savedDept)) _selectedDepartment = savedDept;
+          _userCtrl.text = savedUser;
+          _passCtrl.text = savedPass;
+        } else if (_departments.isNotEmpty && !_departments.contains(_selectedDepartment)) {
           _selectedDepartment = _departments.first;
         }
       });
+    }
+  }
+
+  Future<void> _persistCredentialsIfNeeded() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('watan_remember_login', _rememberCredentials);
+    if (_rememberCredentials) {
+      await prefs.setString('watan_saved_dept', _selectedDepartment);
+      await prefs.setString('watan_saved_user', _userCtrl.text.trim());
+      await prefs.setString('watan_saved_pass', _passCtrl.text.trim());
+    } else {
+      await prefs.remove('watan_saved_dept');
+      await prefs.remove('watan_saved_user');
+      await prefs.remove('watan_saved_pass');
     }
   }
 
@@ -485,10 +520,10 @@ class _LoginScreenState extends State<LoginScreen> {
     if (user['role_level'] == 'admin') {
       user['active_department'] = _selectedDepartment;
     }
+    await _persistCredentialsIfNeeded();
     await ArchiveDbService.instance.logAudit(u, _selectedDepartment, 'تسجيل دخول', 'دخول بكلمة المرور');
     widget.onLoginSuccess(user);
   }
-
   Future<void> _loginWithPattern(List<int> pattern) async {
     final u = _userCtrl.text.trim();
     if (u.isEmpty) {
@@ -510,6 +545,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (user['role_level'] == 'admin') {
       user['active_department'] = _selectedDepartment;
     }
+    await _persistCredentialsIfNeeded();
     await ArchiveDbService.instance.logAudit(u, _selectedDepartment, 'تسجيل دخول', 'دخول بقفل النمط');
     widget.onLoginSuccess(user);
   }
@@ -533,6 +569,7 @@ class _LoginScreenState extends State<LoginScreen> {
         if (user['role_level'] == 'admin') {
           user['active_department'] = _selectedDepartment;
         }
+        await _persistCredentialsIfNeeded();
         await ArchiveDbService.instance.logAudit(u, _selectedDepartment, 'تسجيل دخول', 'دخول بالبصمة');
         widget.onLoginSuccess(user);
       }
@@ -540,6 +577,7 @@ class _LoginScreenState extends State<LoginScreen> {
       setState(() => _error = 'تعذرت المصادقة بالبصمة: $e');
     }
   }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -550,23 +588,54 @@ class _LoginScreenState extends State<LoginScreen> {
             child: Card(
               color: const Color(0xFF132638),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
-                side: const BorderSide(color: Color(0xFFD4AF37), width: 1.4),
+                borderRadius: BorderRadius.circular(20),
+                side: const BorderSide(color: Color(0xFFD4AF37), width: 1.5),
               ),
               child: Padding(
                 padding: const EdgeInsets.all(20),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Image.asset('app_icon.png', width: 82, height: 82, errorBuilder: (_, __, ___) => const Icon(Icons.shield, size: 72, color: Color(0xFFFBBF24))),
-                    const SizedBox(height: 10),
-                    const Text('وطن للأرشيف الإلكتروني', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
-                    const Text('إدارة المباحث العامة', style: TextStyle(color: Colors.white70, fontSize: 13.5)),
-                    if (widget.licenseInfo.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(widget.licenseInfo, style: const TextStyle(color: Color(0xFF22C55E), fontSize: 11)),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0A141E),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: const Color(0xFFD4AF37).withOpacity(0.5)),
+                          ),
+                          child: const Text('خزنة مشفرة', style: TextStyle(fontSize: 11, color: Color(0xFF22C55E), fontWeight: FontWeight.bold)),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.power_settings_new, color: Colors.redAccent),
+                          tooltip: 'إغلاق البرنامج',
+                          onPressed: () => SystemNavigator.pop(),
+                        ),
+                      ],
+                    ),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: const LinearGradient(colors: [Color(0xFF0A141E), Color(0xFF1E3A5F)]),
+                        border: Border.all(color: const Color(0xFFD4AF37), width: 2.2),
+                        boxShadow: [
+                          BoxShadow(color: const Color(0xFFD4AF37).withOpacity(0.25), blurRadius: 16, spreadRadius: 2),
+                        ],
                       ),
+                      child: Image.asset(
+                        'app_icon.png',
+                        width: 76,
+                        height: 76,
+                        errorBuilder: (_, __, ___) => const Icon(Icons.shield, size: 68, color: Color(0xFFFBBF24)),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    const Text('وطن للأرشيف الإلكتروني', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+                    const SizedBox(height: 2),
+                    const Text('إدارة المباحث العامة', style: TextStyle(color: Colors.white70, fontSize: 13.5, fontWeight: FontWeight.w600)),
                     const SizedBox(height: 16),
                     DropdownButtonFormField<String>(
                       value: _departments.contains(_selectedDepartment) ? _selectedDepartment : null,
@@ -614,7 +683,17 @@ class _LoginScreenState extends State<LoginScreen> {
                           prefixIcon: Icon(Icons.vpn_key, color: Color(0xFFFBBF24)),
                         ),
                       ),
-                      const SizedBox(height: 14),
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        activeColor: const Color(0xFFFBBF24),
+                        checkColor: Colors.black,
+                        title: const Text('حفظ بيانات الدخول تلقائياً (القسم والمستخدم وكلمة المرور)', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                        value: _rememberCredentials,
+                        onChanged: (v) => setState(() => _rememberCredentials = v ?? true),
+                      ),
+                      const SizedBox(height: 8),
                       Row(
                         children: [
                           Expanded(
@@ -652,7 +731,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         child: Text(_error, textAlign: TextAlign.center, style: const TextStyle(color: Colors.redAccent, fontSize: 12.5)),
                       ),
                     const SizedBox(height: 16),
-                    const Text('المصمم / Anas', style: TextStyle(fontSize: 12, color: Colors.white54, fontWeight: FontWeight.bold)),
+                    const Text('المصمم / Anas  •  $kAppVersion', style: TextStyle(fontSize: 12, color: Colors.white60, fontWeight: FontWeight.bold)),
                   ],
                 ),
               ),
@@ -666,14 +745,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
 class MainWorkspaceHub extends StatefulWidget {
   final Map<String, dynamic> user;
-  final String licenseInfo;
   final VoidCallback onLogout;
   final void Function(Map<String, dynamic> updated) onUserUpdated;
 
   const MainWorkspaceHub({
     super.key,
     required this.user,
-    required this.licenseInfo,
     required this.onLogout,
     required this.onUserUpdated,
   });
@@ -767,7 +844,7 @@ class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
                         if (!ok) return;
                       } catch (_) {}
                     }
-                    final db = ArchiveDbService.instance.db!;
+                    final db = ArchiveDbService.instance.primaryDb!;
                     await db.update('users', {'biometric_enabled': v ? 1 : 0}, where: 'username = ?', whereArgs: [widget.user['username']]);
                     final updated = Map<String, dynamic>.from(widget.user)..['biometric_enabled'] = v ? 1 : 0;
                     widget.onUserUpdated(updated);
@@ -788,7 +865,7 @@ class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
                     ElevatedButton(
                       onPressed: () async {
                         if (passCtrl.text.trim().isEmpty) return;
-                        final db = ArchiveDbService.instance.db!;
+                        final db = ArchiveDbService.instance.primaryDb!;
                         await db.update('users', {'password_hash': sha256Text(passCtrl.text.trim())}, where: 'username = ?', whereArgs: [widget.user['username']]);
                         passCtrl.clear();
                         if (ctx.mounted) {
@@ -809,7 +886,7 @@ class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
                       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط 4 نقاط على الأقل')));
                       return;
                     }
-                    final db = ArchiveDbService.instance.db!;
+                    final db = ArchiveDbService.instance.primaryDb!;
                     final ph = sha256Text(pat.join('-'));
                     await db.update('users', {'pattern_hash': ph}, where: 'username = ?', whereArgs: [widget.user['username']]);
                     final updated = Map<String, dynamic>.from(widget.user)..['pattern_hash'] = ph;
@@ -856,50 +933,75 @@ class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
           backgroundColor: const Color(0xFF132638),
-          title: const Text('النسخ الاحتياطي والدمج (ZIP)', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(18),
+            side: const BorderSide(color: Color(0xFFD4AF37), width: 1.2),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.backup, color: Color(0xFFFBBF24)),
+              SizedBox(width: 8),
+              Expanded(child: Text('النسخ الاحتياطي، المعاينة والدمج', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 15, fontWeight: FontWeight.bold))),
+            ],
+          ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (_isAdmin)
+              if (_isAdmin) ...[
                 DropdownButtonFormField<String>(
                   value: scope,
                   dropdownColor: const Color(0xFF132638),
-                  decoration: const InputDecoration(labelText: 'نطاق التصدير', border: OutlineInputBorder()),
+                  decoration: const InputDecoration(labelText: 'نطاق تصدير النسخة المؤرخة', border: OutlineInputBorder()),
                   items: ['جميع الأقسام', ...kDefaultDepartments].map((d) => DropdownMenuItem(value: d, child: Text(d))).toList(),
                   onChanged: (v) => setS(() => scope = v ?? scope),
                 ),
-              const SizedBox(height: 12),
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      icon: const Icon(Icons.backup),
-                      label: const Text('تصدير'),
-                      onPressed: () async {
-                        final zipPath = await ArchiveDbService.instance.exportBackupZip(specificDepartment: scope);
-                        await Share.shareXFiles([XFile(zipPath)], text: 'نسخة احتياطية - وطن للأرشيف الإلكتروني');
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.restore),
-                      label: const Text('استيراد'),
-                      onPressed: () async {
-                        final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
-                        if (res != null && res.files.single.path != null) {
-                          final msg = await ArchiveDbService.instance.restoreBackupZip(res.files.single.path!);
-                          if (ctx.mounted) Navigator.pop(ctx);
-                          if (mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-                            _refreshStats();
-                          }
-                        }
-                      },
-                    ),
-                  ),
-                ],
+                const SizedBox(height: 10),
+              ],
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF16A34A), foregroundColor: Colors.white),
+                icon: const Icon(Icons.archive_outlined),
+                label: const Text('تصدير نسخة مؤرخة بالتاريخ والوقت (ZIP)'),
+                onPressed: () async {
+                  final zipPath = await ArchiveDbService.instance.exportBackupZip(specificDepartment: scope);
+                  await Share.shareXFiles([XFile(zipPath)], text: 'نسخة احتياطية مؤرخة - وطن للأرشيف الإلكتروني');
+                },
+              ),
+              const Divider(height: 22),
+              const Text('عند استلام نسخة من قسم آخر:', style: TextStyle(fontSize: 12, color: Colors.white70, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFFFBBF24), side: const BorderSide(color: Color(0xFFFBBF24))),
+                icon: const Icon(Icons.visibility),
+                label: const Text('معاينة مستقلة (دون التأثير على قاعدتي)'),
+                onPressed: () async {
+                  final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
+                  if (res != null && res.files.single.path != null) {
+                    final msg = await ArchiveDbService.instance.previewBackupZipIsolated(res.files.single.path!);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                      _refreshStats();
+                    }
+                  }
+                },
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(foregroundColor: const Color(0xFF38BDF8), side: const BorderSide(color: Color(0xFF38BDF8))),
+                icon: const Icon(Icons.merge_type),
+                label: const Text('دمج وتحديث بيانات القسم في قاعدتي'),
+                onPressed: () async {
+                  final res = await FilePicker.platform.pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
+                  if (res != null && res.files.single.path != null) {
+                    final msg = await ArchiveDbService.instance.restoreBackupZip(res.files.single.path!);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    if (mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+                      _refreshStats();
+                    }
+                  }
+                },
               ),
             ],
           ),
@@ -923,22 +1025,58 @@ class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
     final canAdd = _isAdmin || (widget.user['can_add'] ?? 1) == 1;
     final canCivil = _isAdmin || (widget.user['can_civil_lookup'] ?? 1) == 1;
 
-    return ReportsAndStatsPage(
-      key: _statsKey,
-      currentDepartment: _activeDept,
-      isAdmin: _isAdmin,
-      username: widget.user['username'].toString(),
-      canCivil: canCivil,
-      civilConnected: _civilConnected,
-      onOpenArchiveList: _openArchiveListPage,
-      onNewCasePressed: canAdd ? _openNewEntryPage : null,
-      onLogoutPressed: widget.onLogout,
-      onConnectCivilPressed: _connectCivilRegistry,
-      onImportOfficersPressed: _importOfficers,
-      onBackupPressed: _openBackupDialog,
-      onSecurityPrefsPressed: _openSecurityPrefs,
-      onOpenAdminCenterPressed: _isAdmin ? _openAdminCenter : null,
-      onOpenSignalDetail: _openSignalDetails,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop) return;
+        final exit = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: const Color(0xFF132638),
+            title: const Text('خيارات الخروج', style: TextStyle(color: Color(0xFFFBBF24), fontSize: 16)),
+            content: const Text('هل تريد تسجيل الخروج أم إغلاق البرنامج نهائياً؟'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx, false);
+                  widget.onLogout();
+                },
+                child: const Text('تسجيل الخروج', style: TextStyle(color: Colors.orangeAccent)),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('إغلاق البرنامج'),
+              ),
+            ],
+          ),
+        );
+        if (exit == true) {
+          SystemNavigator.pop();
+        }
+      },
+      child: ReportsAndStatsPage(
+        key: _statsKey,
+        currentDepartment: _activeDept,
+        isAdmin: _isAdmin,
+        username: widget.user['username'].toString(),
+        canCivil: canCivil,
+        civilConnected: _civilConnected,
+        onOpenArchiveList: _openArchiveListPage,
+        onNewCasePressed: canAdd ? _openNewEntryPage : null,
+        onLogoutPressed: widget.onLogout,
+        onConnectCivilPressed: _connectCivilRegistry,
+        onImportOfficersPressed: _importOfficers,
+        onBackupPressed: _openBackupDialog,
+        onSecurityPrefsPressed: _openSecurityPrefs,
+        onOpenAdminCenterPressed: _isAdmin ? _openAdminCenter : null,
+        onExitPreviewPressed: () async {
+          await ArchiveDbService.instance.closePreviewBackup();
+          _refreshStats();
+        },
+        onOpenSignalDetail: _openSignalDetails,
+      ),
     );
   }
 }
@@ -975,7 +1113,8 @@ class _ArchiveListScreenState extends State<ArchiveListScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     final db = ArchiveDbService.instance.db!;
-    final rows = _isAdmin
+    final isPrev = ArchiveDbService.instance.isPreviewMode;
+    final rows = (_isAdmin || isPrev)
         ? await db.query('signals', orderBy: 'created_at DESC')
         : await db.query('signals', where: 'department = ?', whereArgs: [_activeDept], orderBy: 'created_at DESC');
     if (mounted) {
@@ -996,7 +1135,14 @@ class _ArchiveListScreenState extends State<ArchiveListScreen> {
     }).toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('سجل الملفات والمعاملات المؤرشفة', style: TextStyle(fontSize: 16, color: Color(0xFFFBBF24)))),
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Color(0xFFFBBF24)),
+          tooltip: 'رجوع',
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Text('سجل الملفات والمعاملات المؤرشفة', style: TextStyle(fontSize: 16, color: Color(0xFFFBBF24))),
+      ),
       body: Column(
         children: [
           Padding(
@@ -1245,6 +1391,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
       });
     }
   }
+
   Future<void> _pickOfficerDialog() async {
     final db = ArchiveDbService.instance.db!;
     final officers = await db.query('officers', orderBy: 'full_name ASC');
@@ -1300,7 +1447,6 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
       ),
     );
   }
-
   Future<void> _openLinkPersonDialog() async {
     final idCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
@@ -1429,6 +1575,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
       ),
     );
   }
+
   Future<void> _capturePhoto() async {
     try {
       final picker = ImagePicker();
@@ -1477,7 +1624,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
     setState(() => _saving = true);
 
     try {
-      final db = ArchiveDbService.instance.db!;
+      final db = ArchiveDbService.instance.primaryDb!;
       final nowStr = intl.DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now());
       final userLabel = widget.currentUser['username'].toString();
 
@@ -1514,7 +1661,7 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
         'status': _selectedStatus,
         'status_updated_at': nowStr,
         'assignment_date': assignStr,
-        'incident_date': incStr,
+        'incident_date': _isCriminalDept ? incStr : '',
         'incident_location': _isCriminalDept ? _incidentLocCtrl.text.trim() : '',
         'attached_exhibits': _isCriminalDept ? _selectedExhibit : 'لا يوجد مبرزات',
         'assigned_officer_name': _officerNameCtrl.text.trim(),
@@ -1590,6 +1737,11 @@ class _NewSignalEntryPageState extends State<NewSignalEntryPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Color(0xFFFBBF24)),
+          tooltip: 'رجوع',
+          onPressed: () => Navigator.pop(context),
+        ),
         title: Text(widget.existingSignal == null ? 'إدخال ملف / معاملة جديدة' : 'تعديل بيانات الملف', style: const TextStyle(fontSize: 16, color: Color(0xFFFBBF24))),
         actions: [
           IconButton(
@@ -1921,9 +2073,10 @@ class _SignalDetailViewPageState extends State<SignalDetailViewPage> {
   List<Map<String, dynamic>> _attachments = [];
   List<Map<String, dynamic>> _history = [];
 
+  bool get _isPreview => ArchiveDbService.instance.isPreviewMode;
   bool get _isAdmin => widget.currentUser['role_level'] == 'admin';
-  bool get _canEdit => _isAdmin || (widget.currentUser['can_edit'] ?? 1) == 1;
-  bool get _canDelete => _isAdmin || (widget.currentUser['can_delete'] ?? 0) == 1;
+  bool get _canEdit => !_isPreview && (_isAdmin || (widget.currentUser['can_edit'] ?? 1) == 1);
+  bool get _canDelete => !_isPreview && (_isAdmin || (widget.currentUser['can_delete'] ?? 0) == 1);
 
   @override
   void initState() {
@@ -1979,7 +2132,7 @@ class _SignalDetailViewPageState extends State<SignalDetailViewPage> {
       ),
     );
     if (ok == true) {
-      final db = ArchiveDbService.instance.db!;
+      final db = ArchiveDbService.instance.primaryDb!;
       final nowStr = intl.DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now());
       final userLabel = widget.currentUser['username'].toString();
       await db.update(
@@ -2034,7 +2187,7 @@ class _SignalDetailViewPageState extends State<SignalDetailViewPage> {
       ),
     );
     if (ok == true) {
-      final db = ArchiveDbService.instance.db!;
+      final db = ArchiveDbService.instance.primaryDb!;
       final uid = _sig['signal_uid'].toString();
       await db.delete('signals', where: 'signal_uid = ?', whereArgs: [uid]);
       await db.delete('signal_persons', where: 'signal_uid = ?', whereArgs: [uid]);
@@ -2054,6 +2207,11 @@ class _SignalDetailViewPageState extends State<SignalDetailViewPage> {
 
     return Scaffold(
       appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Color(0xFFFBBF24)),
+          tooltip: 'رجوع',
+          onPressed: () => Navigator.pop(context),
+        ),
         title: Text('${_sig['direction']} ${_sig['signal_number']}', style: const TextStyle(color: Color(0xFFFBBF24))),
         actions: [
           if (_canEdit)
@@ -2165,7 +2323,7 @@ class _SignalDetailViewPageState extends State<SignalDetailViewPage> {
                   ),
                 )),
           const SizedBox(height: 12),
-          const Text('سجل بصمة الإجراءات والمتابعة', style: TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
+          const Text('سجل بصمة الإجراءات والمتابعة', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
           const SizedBox(height: 6),
           ..._history.map((h) => ListTile(
                 dense: true,
@@ -2198,7 +2356,7 @@ class _AdminUsersControlScreenState extends State<AdminUsersControlScreen> {
   }
 
   Future<void> _load() async {
-    final db = ArchiveDbService.instance.db!;
+    final db = ArchiveDbService.instance.primaryDb!;
     final u = await db.query('users');
     final d = await db.query('departments', orderBy: 'id ASC');
     if (mounted) {
@@ -2269,7 +2427,7 @@ class _AdminUsersControlScreenState extends State<AdminUsersControlScreen> {
             ElevatedButton(
               onPressed: () async {
                 if (uCtrl.text.trim().isEmpty) return;
-                final db = ArchiveDbService.instance.db!;
+                final db = ArchiveDbService.instance.primaryDb!;
                 final map = <String, dynamic>{
                   'username': uCtrl.text.trim(),
                   'display_name': nCtrl.text.trim(),
@@ -2306,7 +2464,14 @@ class _AdminUsersControlScreenState extends State<AdminUsersControlScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('مركز تحكم المدير العام', style: TextStyle(fontSize: 16, color: Color(0xFFFBBF24)))),
+      appBar: AppBar(
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Color(0xFFFBBF24)),
+          tooltip: 'رجوع',
+          onPressed: () => Navigator.pop(context),
+        ),
+        title: const Text('مركز تحكم المدير العام', style: TextStyle(fontSize: 16, color: Color(0xFFFBBF24))),
+      ),
       floatingActionButton: FloatingActionButton(
         backgroundColor: const Color(0xFFFBBF24),
         foregroundColor: Colors.black,
