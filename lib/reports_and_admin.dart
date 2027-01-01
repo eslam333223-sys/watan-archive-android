@@ -680,7 +680,7 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
               if (widget.onSecurityPrefsPressed != null)
                 const PopupMenuItem(
                   value: 'security',
-                  child: Row(children: [Icon(Icons.pattern, color: Colors.purpleAccent, size: 20), SizedBox(width: 10), Text('إعدادات الأمان والنمط الشخصي')]),
+        child: Row(children: [Icon(Icons.security, color: Colors.purpleAccent, size: 20), SizedBox(width: 10), Text('إعدادات الأمان الشخصي')]),
                 ),
               if (widget.isAdmin && widget.onOpenAdminCenterPressed != null)
                 const PopupMenuItem(
