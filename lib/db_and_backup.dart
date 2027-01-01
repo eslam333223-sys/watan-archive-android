@@ -390,6 +390,8 @@ class ArchiveDbService {
         if (oldVersion < 6) await _upgradeToV6(database);
       },
     );
+    await primaryDb!.delete('dept_custom_categories', where: 'main_category LIKE ?', whereArgs: ['%المالية والإدارية%']);
+    await primaryDb!.delete('main_categories', where: 'name LIKE ?', whereArgs: ['%المالية والإدارية%']);    
   }
 
   Future<void> closePreviewBackup() async {
