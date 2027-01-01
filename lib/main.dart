@@ -200,19 +200,23 @@ class _LicenseActivationScreenState extends State<LicenseActivationScreen> {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Container(
-                      padding: const EdgeInsets.all(10),
+                      padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: const Color(0xFF0A141E),
                         border: Border.all(color: const Color(0xFFD4AF37), width: 2),
                       ),
-                      child: Image.asset(
-                        'app_icon.png',
-                        width: 72,
-                        height: 72,
-                        errorBuilder: (_, __, ___) => const Icon(Icons.shield, size: 64, color: Color(0xFFFBBF24)),
+                      child: ClipOval(
+                        child: Image.asset(
+                          'app_icon.png',
+                          width: 84,
+                          height: 84,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const Icon(Icons.shield, size: 64, color: Color(0xFFFBBF24)),
+                        ),
                       ),
                     ),
+                    
                     const SizedBox(height: 12),
                     const Text('تفعيل نسخة وطن للأرشيف الإلكتروني', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24))),
                     const SizedBox(height: 6),
@@ -616,7 +620,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ],
                     ),
                     Container(
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.all(4),
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         gradient: const LinearGradient(colors: [Color(0xFF0A141E), Color(0xFF1E3A5F)]),
@@ -625,11 +629,14 @@ class _LoginScreenState extends State<LoginScreen> {
                           BoxShadow(color: const Color(0xFFD4AF37).withOpacity(0.25), blurRadius: 16, spreadRadius: 2),
                         ],
                       ),
-                      child: Image.asset(
-                        'app_icon.png',
-                        width: 76,
-                        height: 76,
-                        errorBuilder: (_, __, ___) => const Icon(Icons.shield, size: 68, color: Color(0xFFFBBF24)),
+                      child: ClipOval(
+                        child: Image.asset(
+                          'app_icon.png',
+                          width: 92,
+                          height: 92,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => const Icon(Icons.shield, size: 68, color: Color(0xFFFBBF24)),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -660,71 +667,51 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    SegmentedButton<int>(
-                      segments: const [
-                        ButtonSegment(value: 0, label: Text('كلمة المرور'), icon: Icon(Icons.lock_outline)),
-                        ButtonSegment(value: 1, label: Text('قفل النمط'), icon: Icon(Icons.pattern)),
-                      ],
-                      selected: {_authTab},
-                      onSelectionChanged: (s) => setState(() {
-                        _authTab = s.first;
-                        _error = '';
-                      }),
+                    TextField(
+                      controller: _passCtrl,
+                      obscureText: true,
+                      onSubmitted: (_) => _loginWithPassword(),
+                      decoration: const InputDecoration(
+                        labelText: 'كلمة المرور',
+                        border: OutlineInputBorder(),
+                        prefixIcon: Icon(Icons.vpn_key, color: Color(0xFFFBBF24)),
+                      ),
                     ),
-                    const SizedBox(height: 14),
-                    if (_authTab == 0) ...[
-                      TextField(
-                        controller: _passCtrl,
-                        obscureText: true,
-                        onSubmitted: (_) => _loginWithPassword(),
-                        decoration: const InputDecoration(
-                          labelText: 'كلمة المرور',
-                          border: OutlineInputBorder(),
-                          prefixIcon: Icon(Icons.vpn_key, color: Color(0xFFFBBF24)),
-                        ),
-                      ),
-                      CheckboxListTile(
-                        contentPadding: EdgeInsets.zero,
-                        dense: true,
-                        controlAffinity: ListTileControlAffinity.leading,
-                        activeColor: const Color(0xFFFBBF24),
-                        checkColor: Colors.black,
-                        title: const Text('حفظ بيانات الدخول تلقائياً (القسم والمستخدم وكلمة المرور)', style: TextStyle(fontSize: 12, color: Colors.white70)),
-                        value: _rememberCredentials,
-                        onChanged: (v) => setState(() => _rememberCredentials = v ?? true),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: SizedBox(
-                              height: 48,
-                              child: ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFFBBF24), foregroundColor: Colors.black),
-                                icon: const Icon(Icons.login),
-                                label: const Text('دخول للنظام', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-                                onPressed: _loginWithPassword,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          SizedBox(
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      activeColor: const Color(0xFFFBBF24),
+                      checkColor: Colors.black,
+                      title: const Text('حفظ بيانات الدخول تلقائياً (القسم والمستخدم وكلمة المرور)', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                      value: _rememberCredentials,
+                      onChanged: (v) => setState(() => _rememberCredentials = v ?? true),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: SizedBox(
                             height: 48,
-                            child: OutlinedButton(
-                              onPressed: _loginWithBiometric,
-                              child: const Icon(Icons.fingerprint, size: 30, color: Color(0xFF38BDF8)),
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFFBBF24), foregroundColor: Colors.black),
+                              icon: const Icon(Icons.login),
+                              label: const Text('دخول للنظام', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                              onPressed: _loginWithPassword,
                             ),
                           ),
-                        ],
-                      ),
-                    ] else ...[
-                      const Text('ارسم النمط الخاص بحسابك:', style: TextStyle(fontSize: 12.5, color: Colors.white70)),
-                      const SizedBox(height: 10),
-                      PatternLockGrid(
-                        size: 216,
-                        onPatternCompleted: _loginWithPattern,
-                      ),
-                    ],
+                        ),
+                        const SizedBox(width: 8),
+                        SizedBox(
+                          height: 48,
+                          child: OutlinedButton(
+                            onPressed: _loginWithBiometric,
+                            child: const Icon(Icons.fingerprint, size: 30, color: Color(0xFF38BDF8)),
+                          ),
+                        ),
+                      ],
+                    ),
+
                     if (_error.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 12),
@@ -876,27 +863,7 @@ class _MainWorkspaceHubState extends State<MainWorkspaceHub> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
-                const Text('تعيين أو تحديث قفل النمط (4 نقاط على الأقل):', style: TextStyle(fontSize: 12, color: Colors.white70)),
-                const SizedBox(height: 10),
-                PatternLockGrid(
-                  size: 216,
-                  onPatternCompleted: (pat) async {
-                    if (pat.length < 4) {
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('يرجى ربط 4 نقاط على الأقل')));
-                      return;
-                    }
-                    final db = ArchiveDbService.instance.primaryDb!;
-                    final ph = sha256Text(pat.join('-'));
-                    await db.update('users', {'pattern_hash': ph}, where: 'username = ?', whereArgs: [widget.user['username']]);
-                    final updated = Map<String, dynamic>.from(widget.user)..['pattern_hash'] = ph;
-                    widget.onUserUpdated(updated);
-                    if (ctx.mounted) {
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ قفل النمط الشخصي بنجاح')));
-                    }
-                  },
-                ),
+
               ],
             ),
           ),
