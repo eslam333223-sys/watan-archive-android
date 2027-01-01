@@ -1149,18 +1149,23 @@ class _DepartmentCategoriesManagerSheetState extends State<DepartmentCategoriesM
 
   Future<void> _loadData() async {
     final db = ArchiveDbService.instance.db!;
-    final cats = await db.query(
-      'dept_custom_categories',
-      where: 'department = ?',
-      whereArgs: [widget.department],
-      orderBy: 'id ASC',
-    );
-    final fields = await db.query(
-      'dept_custom_fields',
-      where: 'department = ?',
-      whereArgs: [widget.department],
-      orderBy: 'id ASC',
-    );
+    final isGeneralManager = widget.department == 'المدير العام';
+    final cats = isGeneralManager
+        ? await db.query('dept_custom_categories', orderBy: 'id ASC')
+        : await db.query(
+            'dept_custom_categories',
+            where: 'department = ?',
+            whereArgs: [widget.department],
+            orderBy: 'id ASC',
+          );
+    final fields = isGeneralManager
+        ? await db.query('dept_custom_fields', orderBy: 'id ASC')
+        : await db.query(
+            'dept_custom_fields',
+            where: 'department = ?',
+            whereArgs: [widget.department],
+            orderBy: 'id ASC',
+          );
     if (mounted) {
       setState(() {
         _customCats = cats;
