@@ -33,6 +33,7 @@ jobs:
           mkdir -p assets/tessdata
           curl -sL https://github.com/tesseract-ocr/tessdata_fast/raw/main/ara.traineddata -o assets/tessdata/ara.traineddata
           curl -sL https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata -o assets/tessdata/eng.traineddata
+          echo '{"files":["ara.traineddata","eng.traineddata"]}' > assets/tessdata_config.json
           
       - name: Create Android & Project Scaffold
         run: |
