@@ -1446,7 +1446,7 @@ class _OcrScannerSheetState extends State<OcrScannerSheet> {
   @override
   Widget build(BuildContext context) {
     return Directionality(
-      textDirection: TextDirection.rtl,
+textDirection: TextDirection.values[0],
       child: Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom + 16,
