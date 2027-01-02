@@ -12,6 +12,7 @@ import 'package:sqflite/sqflite.dart';
 import 'db_and_backup.dart';
 import 'package:flutter_tesseract_ocr/flutter_tesseract_ocr.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:file_picker/file_picker.dart';
 
 class ReportsAndStatsPage extends StatefulWidget {
   final String currentDepartment;
