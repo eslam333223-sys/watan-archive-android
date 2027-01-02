@@ -1242,6 +1242,60 @@ class _DepartmentCategoriesManagerSheetState extends State<DepartmentCategoriesM
     }
   }
 
+  
+  Future<void> _importCategoriesFromExcel() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['xlsx'],
+    );
+    if (result == null || result.files.single.path == null) return;
+    try {
+      final bytes = await File(result.files.single.path!).readAsBytes();
+      final excel = xl.Excel.decodeBytes(bytes);
+      final db = ArchiveDbService.instance.db!;
+      int addedCount = 0;
+      for (final table in excel.tables.keys) {
+        final sheet = excel.tables[table];
+        if (sheet == null) continue;
+        for (int i = 0; i < sheet.maxRows; i++) {
+          final row = sheet.row(i);
+          if (row.length < 2) continue;
+          final mainCat = row[0]?.value?.toString().trim() ?? '';
+          final subCat = row[1]?.value?.toString().trim() ?? '';
+          if (mainCat.isEmpty || subCat.isEmpty) continue;
+          if (i == 0 && (mainCat.contains('التصنيف الرئيسي') || subCat.contains('التصنيف الفرعي'))) {
+            continue;
+          }
+          await db.insert(
+            'dept_custom_categories',
+            {
+              'department': widget.department,
+              'main_category': mainCat,
+              'sub_name': subCat,
+            },
+            conflictAlgorithm: ConflictAlgorithm.ignore,
+          );
+          addedCount++;
+        }
+        break;
+      }
+      await _loadData();
+      widget.onUpdated();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تم استيراد $addedCount تصنيف من ملف Excel بنجاح')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر قراءة ملف Excel: $e'), backgroundColor: Colors.redAccent),
+        );
+      }
+    }
+  }
+  
+
   Future<void> _addCustomField() async {
     final label = _fieldCtrl.text.trim();
     if (label.isEmpty) return;
@@ -1320,6 +1374,17 @@ class _DepartmentCategoriesManagerSheetState extends State<DepartmentCategoriesM
                 ),
               ],
             ),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF4ADE80),
+                    side: const BorderSide(color: Color(0xFF4ADE80)),
+                  ),
+                  onPressed: _importCategoriesFromExcel,
+                  icon: const Icon(Icons.upload_file),
+                  label: const Text('استيراد من ملف Excel (عمودين: الرئيسي والفرعي)'),
+                ),
+            
             const SizedBox(height: 8),
             ..._customCats.map((c) => Card(
                   color: const Color(0xFF0A141E),
