@@ -10,6 +10,8 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 import 'package:sqflite/sqflite.dart';
 import 'db_and_backup.dart';
+import 'package:flutter_tesseract_ocr/flutter_tesseract_ocr.dart';
+import 'package:image_picker/image_picker.dart';
 
 class ReportsAndStatsPage extends StatefulWidget {
   final String currentDepartment;
@@ -1372,6 +1374,196 @@ class _DepartmentCategoriesManagerSheetState extends State<DepartmentCategoriesM
                   ),
                 )),
           ],
+        ),
+      ),
+    );
+  }
+}
+class OcrScannerSheet extends StatefulWidget {
+  const OcrScannerSheet({super.key});
+
+  @override
+  State<OcrScannerSheet> createState() => _OcrScannerSheetState();
+}
+
+class _OcrScannerSheetState extends State<OcrScannerSheet> {
+  final TextEditingController _textCtrl = TextEditingController();
+  final ImagePicker _picker = ImagePicker();
+  String? _imagePath;
+  String _lang = 'ara+eng';
+  bool _busy = false;
+
+  Future<void> _pickAndScan(ImageSource source) async {
+    final XFile? file = await _picker.pickImage(source: source, imageQuality: 95);
+    if (file == null) return;
+    setState(() {
+      _imagePath = file.path;
+      _busy = true;
+    });
+    try {
+      final String extracted = await FlutterTesseractOcr.extractText(
+        file.path,
+        language: _lang,
+        args: {
+          "preserve_interword_spaces": "1",
+        },
+      );
+      if (mounted) {
+        setState(() {
+          _textCtrl.text = extracted.trim();
+          _busy = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _busy = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تعذر استخراج النص: $e'), backgroundColor: Colors.redAccent),
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _textCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(context).viewInsets.bottom + 16,
+          left: 16,
+          right: 16,
+          top: 16,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  const Icon(Icons.document_scanner, color: Color(0xFFFBBF24)),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'استخراج النص من صورة (بدون إنترنت)',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFFFBBF24)),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                value: _lang,
+                dropdownColor: const Color(0xFF132638),
+                decoration: const InputDecoration(
+                  labelText: 'لغة المستند',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+                items: const [
+                  DropdownMenuItem(value: 'ara+eng', child: Text('العربية + الإنجليزية معاً')),
+                  DropdownMenuItem(value: 'ara', child: Text('العربية فقط')),
+                  DropdownMenuItem(value: 'eng', child: Text('الإنجليزية فقط')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setState(() => _lang = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF1E3A5F), foregroundColor: Colors.white),
+                      icon: const Icon(Icons.photo_library),
+                      label: const Text('من الاستوديو'),
+                      onPressed: _busy ? null : () => _pickAndScan(ImageSource.gallery),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F766E), foregroundColor: Colors.white),
+                      icon: const Icon(Icons.camera_alt),
+                      label: const Text('تصوير بالكاميرا'),
+                      onPressed: _busy ? null : () => _pickAndScan(ImageSource.camera),
+                    ),
+                  ),
+                ],
+              ),
+              if (_imagePath != null) ...[
+                const SizedBox(height: 10),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.file(File(_imagePath!), height: 130, fit: BoxFit.cover),
+                ),
+              ],
+              const SizedBox(height: 12),
+              if (_busy)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 20),
+                  child: Column(
+                    children: [
+                      CircularProgressIndicator(color: Color(0xFFFBBF24)),
+                      SizedBox(height: 10),
+                      Text('جاري تحليل الصورة واستخراج النص...', style: TextStyle(color: Colors.white70)),
+                    ],
+                  ),
+                )
+              else ...[
+                TextField(
+                  controller: _textCtrl,
+                  maxLines: 7,
+                  decoration: const InputDecoration(
+                    labelText: 'النص المستخرج (قابل للتعديل)',
+                    border: OutlineInputBorder(),
+                    alignLabelWithHint: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFFFBBF24), foregroundColor: Colors.black),
+                        icon: const Icon(Icons.copy),
+                        label: const Text('نسخ النص', style: TextStyle(fontWeight: FontWeight.bold)),
+                        onPressed: _textCtrl.text.trim().isEmpty
+                            ? null
+                            : () {
+                                Clipboard.setData(ClipboardData(text: _textCtrl.text.trim()));
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('تم نسخ النص إلى الحافظة')),
+                                );
+                              },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        icon: const Icon(Icons.share, color: Color(0xFF38BDF8)),
+                        label: const Text('مشاركة / إرسال'),
+                        onPressed: _textCtrl.text.trim().isEmpty
+                            ? null
+                            : () => Share.share(_textCtrl.text.trim()),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );
