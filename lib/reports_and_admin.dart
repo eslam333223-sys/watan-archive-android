@@ -651,6 +651,14 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
                 widget.onBackupPressed!();
               } else if (v == 'security' && widget.onSecurityPrefsPressed != null) {
                 widget.onSecurityPrefsPressed!();
+              } else if (v == 'ocr') {
+                showModalBottomSheet(
+                  context: context,
+                  isScrollControlled: true,
+                  backgroundColor: const Color(0xFF132638),
+                  builder: (_) => const OcrScannerSheet(),
+                );
+                
               } else if (v == 'admin' && widget.onOpenAdminCenterPressed != null) {
                 widget.onOpenAdminCenterPressed!();
               } else if (v == 'logout' && widget.onLogoutPressed != null) {
@@ -684,6 +692,11 @@ class _ReportsAndStatsPageState extends State<ReportsAndStatsPage> {
                   value: 'security',
         child: Row(children: [Icon(Icons.security, color: Colors.purpleAccent, size: 20), SizedBox(width: 10), Text('إعدادات الأمان الشخصي')]),
                 ),
+                const PopupMenuItem(
+                  value: 'ocr',
+                  child: Row(children: [Icon(Icons.document_scanner, color: Color(0xFF38BDF8), size: 20), SizedBox(width: 10), Text('استخراج نص من صورة (OCR)')]),
+                ),
+              
               if (widget.isAdmin && widget.onOpenAdminCenterPressed != null)
                 const PopupMenuItem(
                   value: 'admin',
