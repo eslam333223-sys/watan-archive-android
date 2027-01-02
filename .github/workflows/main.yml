@@ -30,7 +30,10 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq fonts-arabeyes
           FONT_FILE=$(find /usr/share/fonts -name "*.ttf" | head -n 1)
           cp "$FONT_FILE" assets/fonts/Cairo-Regular.ttf
-
+          mkdir -p assets/tessdata
+          curl -sL https://github.com/tesseract-ocr/tessdata_fast/raw/main/ara.traineddata -o assets/tessdata/ara.traineddata
+          curl -sL https://github.com/tesseract-ocr/tessdata_fast/raw/main/eng.traineddata -o assets/tessdata/eng.traineddata
+          
       - name: Create Android & Project Scaffold
         run: |
           flutter create --platforms=android --org com.watan.archive --project-name watan_archive .
